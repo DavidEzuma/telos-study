@@ -376,19 +376,6 @@ def isDuckduckgoSearchInstalled():
     except:
         return False
 
-def isGroqInstalled():
-    try:
-        from groq import Groq
-        return True
-    except:
-        return False
-
-def isMistralInstalled():
-    try:
-        from mistralai.client import Mistral
-        return True
-    except:
-        return False
 
 
 def isTiktokenInstalled():
@@ -551,12 +538,6 @@ def isValidatorsInstalled():
     except:
         return False
 
-def isOpenaiInstalled():
-    try:
-        import openai
-        return True
-    except:
-        return False
 
 def isOllamaInstalled():
     try:
@@ -768,7 +749,6 @@ optional = [
     ("bcrypt", "Modern password hashing for your software and your servers", isBcryptInstalled),
     ("validators", "Python Data Validation for Humans", isValidatorsInstalled),
     ("pydub", "Manipulate audio", isPydubInstalled),
-    ("openai>=1.45.0", "Python client library for the OpenAI API", isOpenaiInstalled),
     ("ollama", "The official Python client for Ollama.", isOllamaInstalled),
     #("llama-index", "Lama Index (GPT Index)", isLlamaIndexInstalled),
     ("SpeechRecognition", "Library for performing speech recognition", isSpeechRecognitionInstalled),
@@ -777,8 +757,6 @@ optional = [
     ("googlesearch-python", "A Python library for scraping the Google search engine", isGoogleSearchPythonInstalled),
     ("guidance", "A guidance language for controlling large language models", isGuidanceInstalled),
     ("tiktoken", "tokeniser for use with OpenAI's models.", isTiktokenInstalled),
-    ("groq", "The official Python library for the groq API", isGroqInstalled),
-    ("mistralai", "Python Client SDK for the Mistral AI API", isMistralInstalled),
     ("opencc-python-reimplemented", "OpenCC made with Python", isOpenccInstalled),
 ] if config.noQt else [
     ("html-text", "Read html text", isHtmlTextInstalled),
@@ -824,7 +802,6 @@ optional = [
     ("bcrypt", "Modern password hashing for your software and your servers", isBcryptInstalled),
     ("validators", "Python Data Validation for Humans", isValidatorsInstalled),
     ("pydub", "Manipulate audio", isPydubInstalled),
-    ("openai", "Python client library for the OpenAI API", isOpenaiInstalled),
     ("ollama", "The official Python client for Ollama.", isOllamaInstalled),
     #("llama-index", "Lama Index (GPT Index)", isLlamaIndexInstalled),
     ("SpeechRecognition", "Library for performing speech recognition", isSpeechRecognitionInstalled),
@@ -833,8 +810,6 @@ optional = [
     ("googlesearch-python", "A Python library for scraping the Google search engine", isGoogleSearchPythonInstalled),
     ("guidance", "A guidance language for controlling large language models", isGuidanceInstalled),
     ("tiktoken", "tokeniser for use with OpenAI's models", isTiktokenInstalled),
-    ("groq", "The official Python library for the groq API", isGroqInstalled),
-    ("mistralai", "Python Client SDK for the Mistral AI API", isMistralInstalled),
     ("opencc-python-reimplemented", "OpenCC made with Python", isOpenccInstalled),
 ]
 if platform.system() == "Darwin":

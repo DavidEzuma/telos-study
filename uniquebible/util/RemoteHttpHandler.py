@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import os, re, pprint, glob
-from uniquebible import config, chatContent
+from uniquebible import config
 import subprocess
 import urllib
 from http import HTTPStatus
@@ -520,7 +520,6 @@ class RemoteHttpHandler(UBAHTTPRequestHandler):
             "logout": self.logout,
             "search": self.searchContent,
             "qna": self.qnaContent,
-            "chat": chatContent,
             "maps": self.mapsContent,
             "days": self.dailyReadingContent,
             "theme": self.swapTheme,

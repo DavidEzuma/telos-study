@@ -1,7 +1,8 @@
 """`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite.
 `telos-import --index` only (re)builds the search + English word indexes of an existing library;
 `telos-import --entities` / `--commentaries` only re-import the Theographic people/places/events / commentaries;
-`telos-import --normalize` only NFC-normalises the lemma columns."""
+`telos-import --normalize` only NFC-normalises the lemma columns;
+`telos-import --esv <pdf>` (re)imports the ESV from the user's own PDF (see importers/esv.py)."""
 import io
 import json
 import os
@@ -14,7 +15,7 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-from telos.importers import bsb, ebible, helloao, openbible, parallels, stepbible, theographic
+from telos.importers import bsb, ebible, esv, helloao, openbible, parallels, stepbible, theographic
 from telos.paths import DOWNLOADS, LIBRARY_DB
 
 SCHEMA = """
@@ -44,6 +45,8 @@ CREATE TABLE bsb_words(book INTEGER, chapter INTEGER, verse INTEGER, pos INTEGER
 CREATE INDEX bsb_words_strongs ON bsb_words(strongs);
 """
 PD = "Public domain"
+ESV_LICENSE = ("ESV® Bible, © Crossway. Imported from the user's own personal copy for private study; "
+               "not for redistribution.")
 STEP = "CC BY 4.0, STEPBible.org (Tyndale House Cambridge)"
 
 
@@ -94,8 +97,8 @@ def step_lines(paths):
         yield from read_lines(fetch(stepbible.BASE + urllib.parse.quote(p)))
 
 
-def add_text_bible(db, bid, name, rows):
-    db.execute("INSERT INTO bibles VALUES (?,?,?,0,?)", (bid, name, "en", PD))
+def add_text_bible(db, bid, name, rows, license=PD):
+    db.execute("INSERT INTO bibles VALUES (?,?,?,0,?)", (bid, name, "en", license))
     db.executemany(f"INSERT OR REPLACE INTO verses VALUES ('{bid}',?,?,?,?)", rows)
 
 
@@ -209,6 +212,21 @@ def build_search(db):
     build_word_index(db)
 
 
+def build_esv(db, pdf):
+    """The user's own ESV PDF -> bible 'ESV' (replaced in place) + its rows of the search index."""
+    rows = list(esv.parse(pdf))  # not a full-build step, so no progress() (see step_count)
+    if not rows:
+        raise SystemExit(f"no ESV verses found in {pdf}")
+    db.execute("DELETE FROM bibles WHERE id='ESV'")
+    db.execute("DELETE FROM verses WHERE bible='ESV'")
+    add_text_bible(db, "ESV", "English Standard Version", rows, ESV_LICENSE)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='verses_fts'").fetchone():
+        db.execute("DELETE FROM verses_fts WHERE bible='ESV'")
+        db.execute("INSERT INTO verses_fts SELECT text, bible, book, chapter, verse FROM verses WHERE bible='ESV' "
+                   "ORDER BY book, chapter, verse")
+    print(f"  ESV: {len(rows)} verses")
+
+
 def build_word_index(db):
     """English word -> Strong's index from the BSB interlinear (`/api/lexicon/search`). Rebuilt from scratch."""
     progress("Word index")
@@ -224,6 +242,11 @@ def build_word_index(db):
 def main():
     parts = {"--index": build_search, "--entities": build_entities, "--commentaries": build_commentaries,
              "--normalize": normalize_lemmas}
+    if "--esv" in sys.argv:
+        i = sys.argv.index("--esv") + 1
+        if i >= len(sys.argv) or not os.path.isfile(sys.argv[i]):
+            raise SystemExit("usage: telos-import --esv <path to your ESV pdf>")
+        parts["--esv"] = lambda db: build_esv(db, sys.argv[i])
     if any(a in parts for a in sys.argv):  # refresh part(s) of an existing library in place
         with sqlite3.connect(LIBRARY_DB) as db:
             for a in sys.argv:

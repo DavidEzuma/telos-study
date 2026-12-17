@@ -21,7 +21,9 @@ library on first run (importers' `progress` hook drives the step line), starts t
 
 Refresh part of an existing library in place (no full rebuild; flags combine):
 `uv run telos-import --index` (search FTS + word index), `--entities` (Theographic people/places/events),
-`--commentaries` (helloao commentaries: Matthew Henry, JFB, Gill, Tyndale notes).
+`--commentaries` (helloao commentaries: Matthew Henry, JFB, Gill, Tyndale notes), `--esv <pdf>` (the user's own
+ESV PDF, Crossway journaling-edition layout, `telos/importers/esv.py`; replaces bible `ESV` and its search rows. Personal
+copy: never commit ESV text, not even in tests).
 
 Dev (hot reload): `TELOS_TOKEN=dev uv run telos --dev --browser` (API on fixed port 8765) and
 `npm --prefix web run dev` (Vite on :5173, proxies `/api` to :8765; dev builds send token `dev`). Without a backend:

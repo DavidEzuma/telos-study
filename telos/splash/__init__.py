@@ -41,6 +41,9 @@ def pick_verse(library_db, choice=random.choice):
     return {"ref": ref, "text": text, "key": words[-1] if words else "", "lemma": lemma, "num": strongs}
 
 
+SIZE = (760, 488)  # launch window; packaging/build.py renders the bootloader still at the same size
+
+
 def read_settings(user_db):
     try:
         with sqlite3.connect(f"file:{user_db}?mode=ro", uri=True) as db:

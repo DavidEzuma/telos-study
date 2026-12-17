@@ -54,8 +54,9 @@ def assets():
     # The bootloader shows this still while the one-file exe unpacks; then the window opens on the live version.
     page = splash.page(BUILD / "no-library", BUILD / "no-user").replace('"firstRun": true', '"firstRun": false')
     page = page.replace('"reducedMotion": "system"', '"reducedMotion": "on"')  # reduced motion = fully drawn at once
-    screenshot(page, BUILD / "splash-full.png", 1400, 900)
-    Image.open(BUILD / "splash-full.png").convert("RGB").resize((760, 488), Image.LANCZOS).save(BUILD / "splash.png")
+    w, h = splash.SIZE
+    screenshot(page, BUILD / "splash-full.png", w, h)
+    Image.open(BUILD / "splash-full.png").convert("RGB").crop((0, 0, w, h)).save(BUILD / "splash.png")
 
 
 def build():

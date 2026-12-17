@@ -15,9 +15,10 @@ uv run telos --browser           # same app in the default browser
 
 Windows app: `uv run python packaging/build.py` (web build, icon + splash still via headless Edge, PyInstaller
 one-file exe in `dist/`, then installs to `%LOCALAPPDATA%/Programs/Telos Study` with shortcuts; `--no-install`,
-`--uninstall`). Launch flow: the window opens on `telos/splash/index.html` (fonts inlined), `__main__.boot` builds the
-library on first run (importers' `progress` hook drives the step line), starts the API, then the page asks
-`Api.open_app()` to load the app URL, which never comes from JavaScript.
+`--uninstall`). Launch flow: a frameless 760x488 launch window (`splash.SIZE`) opens on `telos/splash/index.html` (fonts
+inlined), `__main__.boot` builds the library on first run (importers' `progress` hook drives the step line), starts the
+API, then the page asks `Api.open_app()`, which opens the app window on the app URL (never from JavaScript) under the
+now-topmost launch window and closes it once the app page loads (hidden WebView2 windows never load).
 
 Refresh part of an existing library in place (no full rebuild; flags combine):
 `uv run telos-import --index` (search FTS + word index), `--entities` (Theographic people/places/events),

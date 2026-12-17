@@ -19,6 +19,16 @@ npm --prefix web run build
 uv run telos                     # desktop window; `uv run telos --browser` opens it in your browser instead
 ```
 
+### Windows app
+
+```bash
+uv run python packaging/build.py   # builds dist/Telos Study.exe and installs it with Start menu and desktop shortcuts
+```
+
+One self-extracting exe, installed per user in `%LOCALAPPDATA%/Programs/Telos Study` (no admin rights). On first launch
+it downloads the open datasets and builds the library, showing progress on the launch screen. `--no-install` only
+builds; `--uninstall` removes the exe and shortcuts and leaves your data alone.
+
 Data lives in `%LOCALAPPDATA%/Telos` on Windows (the platform data dir elsewhere; override with `TELOS_DATA_DIR`):
 `library.sqlite` (rebuildable), `user.sqlite` (your notes, highlights, layouts, plans) and `downloads/`.
 

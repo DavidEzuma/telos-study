@@ -112,20 +112,32 @@ def add_token_bible(db, bid, name, lang, rows):
                    ((*k, " ".join(w).replace("־ ", "־")) for k, w in words.items()))  # maqaf joins
 
 
+def _print_step(label):
+    print(label, flush=True)
+
+
+progress = _print_step  # one call per build step; the app swaps in its launch screen
+
+
+def step_count():
+    """How many progress() calls a full build makes."""
+    return 10 + len(ebible.SOURCES) + len(helloao.COMMENTARIES)
+
+
 def build(db):
     db.executescript(SCHEMA)
-    print("BSB", flush=True)
+    progress("Berean Standard Bible")
     add_text_bible(db, "BSB", "Berean Standard Bible", bsb.parse(read_lines(fetch(bsb.URL))))
     for bid, (tid, name) in ebible.SOURCES.items():
-        print(bid, flush=True)
+        progress(name)
         add_text_bible(db, bid, name, ebible.parse(read_lines(fetch(ebible.url(tid)), f"{tid}_vpl.txt")))
-    print("TAHOT", flush=True)
+    progress("Hebrew Old Testament")
     add_token_bible(db, "TAHOT", "Hebrew OT (STEPBible TAHOT)", "hbo",
                     stepbible.parse_tahot(step_lines(stepbible.TAHOT)))
-    print("TAGNT", flush=True)
+    progress("Greek New Testament")
     add_token_bible(db, "TAGNT", "Greek NT (STEPBible TAGNT)", "grc",
                     stepbible.parse_tagnt(step_lines(stepbible.TAGNT)))
-    print("lexicon", flush=True)
+    progress("Lexicon")
     db.executemany("INSERT OR IGNORE INTO lexicon VALUES (?,?,?,?,?)",
                    stepbible.parse_lexicon(step_lines(stepbible.LEXICONS)))
     normalize_lemmas(db)
@@ -141,16 +153,16 @@ def normalize_lemmas(db):
 
 def build_phase2(db):
     res = lambda *r: db.execute("INSERT INTO resources VALUES (?,?,?,?,?)", r)
-    print("BSB interlinear tables", flush=True)
+    progress("Interlinear tables")
     res("bsb-tables", "BSB interlinear tables", "interlinear", PD, "Berean Standard Bible tables, bereanbible.com")
     db.executemany("INSERT OR REPLACE INTO bsb_words VALUES (?,?,?,?,?,?)",
                    bsb.parse_tables(read_lines(fetch(bsb.TABLES_URL))))
-    print("cross references", flush=True)
+    progress("Cross references")
     res("openbible-xrefs", "OpenBible.info Cross References", "crossrefs", "CC BY",
         "Cross references from OpenBible.info (www.openbible.info), CC BY")
     db.executemany("INSERT INTO xrefs VALUES (?,?,?,?,?,?,?,?,?)",
                    openbible.parse(read_lines(fetch(openbible.URL), openbible.MEMBER)))
-    print("parallel passages", flush=True)
+    progress("Parallel passages")
     res("eusebius", "Eusebian Canon Tables", "parallels", PD,
         "Eusebian canon tables with NRSV references, Kevin P. Edgecomb, tertullian.org (public domain)")
     res("curated-ot", "Old Testament Parallels", "parallels", PD, "Curated by Telos Study")
@@ -170,7 +182,7 @@ def build_phase2(db):
 
 def build_entities(db):
     """Theographic people/places/events -> entities + entity_verses (replaced in place)."""
-    print("Theographic people/places/events", flush=True)
+    progress("People, places and events")
     data = [json.loads(fetch(theographic.BASE + f + ".json", f"theographic-{f}.json").read_text(encoding="utf-8"))
             for f in theographic.FILES]
     entities, links = theographic.parse(*data)
@@ -183,13 +195,13 @@ def build_commentaries(db):
     """helloao commentaries -> commentary rows (replaced in place)."""
     db.execute("DELETE FROM commentary")
     for cid, (name, *_) in helloao.COMMENTARIES.items():
-        print(name, flush=True)
+        progress(name)
         db.executemany(f"INSERT INTO commentary VALUES ('{cid}',?,?,?,?,?)", helloao.parse(cid, fetch_helloao(cid)))
 
 
 def build_search(db):
     """Phase 3: FTS5 index over every bible's verses (Bible search). Rebuilt from scratch."""
-    print("search index", flush=True)
+    progress("Search index")
     db.executescript("DROP TABLE IF EXISTS verses_fts; CREATE VIRTUAL TABLE verses_fts USING fts5(text, "
                      "bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED, "
                      "tokenize='unicode61 remove_diacritics 2');")
@@ -199,7 +211,7 @@ def build_search(db):
 
 def build_word_index(db):
     """English word -> Strong's index from the BSB interlinear (`/api/lexicon/search`). Rebuilt from scratch."""
-    print("english word index", flush=True)
+    progress("Word index")
     db.executescript("DROP TABLE IF EXISTS bsb_english; CREATE TABLE bsb_english(word TEXT, strongs TEXT, n INTEGER, "
                      "PRIMARY KEY(word, strongs)) WITHOUT ROWID;")
     counts = {}

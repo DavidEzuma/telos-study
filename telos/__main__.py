@@ -1,20 +1,22 @@
-"""`telos`: start the API on 127.0.0.1 and open the app window (pywebview), or the browser with --browser."""
+"""`telos`: open the app window on the launch screen, build the library on first run, start the API on 127.0.0.1,
+then hand the window over to the app. `--browser` serves the app to the default browser instead."""
 import argparse
+import json
 import os
 import secrets
 import socket
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from pathlib import Path
 
-import uvicorn
-
 from telos.paths import DATA_DIR, LIBRARY_DB, USER_DB
-from telos.server import create_app
 
-WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+# PyInstaller unpacks bundled files under sys._MEIPASS; from source they sit beside the package.
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+WEB_DIST = ROOT / "web" / "dist"
 DEV_PORT = 8765
 
 
@@ -24,39 +26,105 @@ def free_port():
         return s.getsockname()[1]
 
 
-def main():
-    ap = argparse.ArgumentParser(prog="telos")
-    ap.add_argument("--dev", action="store_true", help="fixed port 8765; window points at Vite on :5173")
-    ap.add_argument("--browser", action="store_true", help="open the default browser instead of a window")
-    args = ap.parse_args()
+def start_server(dev):
+    """Start uvicorn in a thread; returns the app URL (or raises)."""
+    import uvicorn  # imported here so the window opens before the heavy imports
 
-    if not LIBRARY_DB.exists():
-        print(f"No library at {LIBRARY_DB}.\nBuild it first:  uv run telos-import", file=sys.stderr)
-        return 1
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    from telos.server import create_app
+
     token = os.environ.get("TELOS_TOKEN") or secrets.token_urlsafe(24)
-    port = DEV_PORT if args.dev else free_port()
-    app = create_app(LIBRARY_DB, USER_DB, token, WEB_DIST)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    url = f"http://localhost:5173/?t={token}" if args.dev else f"http://127.0.0.1:{port}/?t={token}"
-    print(f"Telos Study API on http://127.0.0.1:{port}  ->  {url}")
-
-    if args.browser:
-        threading.Timer(1.0, webbrowser.open, [url]).start()
-        server.run()  # blocks; Ctrl+C stops
-        return 0
-
+    port = DEV_PORT if dev else free_port()
+    server = uvicorn.Server(uvicorn.Config(create_app(LIBRARY_DB, USER_DB, token, WEB_DIST),
+                                           host="127.0.0.1", port=port, log_level="warning"))
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
     while not server.started and t.is_alive():
         time.sleep(0.05)
     if not server.started:
-        print(f"Server failed to start on port {port}", file=sys.stderr)
-        return 1
-    import webview  # imported late: heavy, and not needed for --browser
+        raise RuntimeError(f"The library service could not start on port {port}.")
+    url = f"http://localhost:5173/?t={token}" if dev else f"http://127.0.0.1:{port}/?t={token}"
+    print(f"Telos Study API on http://127.0.0.1:{port}  ->  {url}")
+    return url
 
-    webview.create_window("Telos Study", url, width=1400, height=900)
-    webview.start()
+
+def build_library(on_step):
+    from telos import importers
+
+    n, i = importers.step_count(), 0
+
+    def step(label):
+        nonlocal i
+        i += 1
+        print(label, flush=True)
+        on_step(label, i, n)
+
+    importers.progress = step
+    importers.main()
+
+
+class Api:
+    """Exposed to the window's JavaScript. Takes no URLs from the page: only the app URL boot() set can open."""
+
+    def __init__(self):
+        self._window = self._url = None  # underscored: pywebview does not expose them to JavaScript
+
+    def open_app(self):
+        if self._url:  # after this call returns: the page that asked is replaced
+            threading.Timer(0.05, self._window.load_url, [self._url]).start()
+
+    def quit(self):
+        self._window.destroy()
+
+
+def boot(window, api, dev):
+    """Runs on pywebview's worker thread once the window exists."""
+    js = lambda fn, *a: window.evaluate_js(f"telos.{fn}({', '.join(json.dumps(x) for x in a)})")
+    try:
+        import pyi_splash  # the bootloader's static splash, shown while the one-file exe unpacks
+
+        pyi_splash.close()
+    except ImportError:
+        pass
+    window.events.loaded.wait()
+    try:
+        if not LIBRARY_DB.exists():
+            build_library(lambda label, i, n: js("step", label, i, n))
+        api._url = start_server(dev)
+        js("ready")
+    except Exception as e:  # shown on the launch screen: a windowed exe has no console
+        traceback.print_exc()
+        js("fail", f"Telos could not start: {e}. Check your internet connection for the first launch, "
+                   f"then open Telos again. Data folder: {DATA_DIR}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="telos")
+    ap.add_argument("--dev", action="store_true", help="fixed port 8765; window points at Vite on :5173")
+    ap.add_argument("--browser", action="store_true", help="open the default browser instead of a window")
+    args = ap.parse_args()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    if args.browser:
+        if not LIBRARY_DB.exists():
+            print(f"No library at {LIBRARY_DB}.\nBuild it first:  uv run telos-import", file=sys.stderr)
+            return 1
+        url = start_server(args.dev)
+        threading.Timer(0.5, webbrowser.open, [url]).start()
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            return 0
+
+    import webview
+
+    from telos import splash
+
+    api = Api()
+    window = api._window = webview.create_window("Telos Study", html=splash.page(LIBRARY_DB, USER_DB), js_api=api,
+                                                width=1400, height=900, min_size=(900, 600), background_color="#5B3CF5")
+    # From source the title bar would show python.exe's icon; the packaged exe carries this one itself.
+    webview.start(boot, (window, api, args.dev), icon=str(splash.HERE / "icon.ico"))
     return 0
 
 

@@ -67,16 +67,14 @@ export function App() {
     }
   }, [])
 
-  if (boot !== 'ready')
+  // While loading, stay blank: the launch screen has just faded to this background, so the app appears next.
+  if (boot === 'loading') return <div className="boot" />
+  if (boot === 'error')
     return (
       <div className="boot">
         <span className="brand-mark large">τ</span>
-        {boot === 'error' ? (
-          <>
-            <p>Telos could not reach its library service.</p>
-            <button className="btn" onClick={() => setBoot('loading')}>Try again</button>
-          </>
-        ) : <p className="muted">Opening your library…</p>}
+        <p>Telos could not reach its library service.</p>
+        <button className="btn" onClick={() => setBoot('loading')}>Try again</button>
       </div>
     )
 

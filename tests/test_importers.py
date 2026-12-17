@@ -148,6 +148,14 @@ def test_theographic_clean():
     assert theographic.parse(people, [], [], [])[0][0][5] == '{"displayTitle": "David", "dictText": ["at 1 Sam “king"]}'
 
 
+
+def test_helloao_clean():
+    ch = {"number": 10, "introduction": "At CÃ&brvbrsarea", "content": [
+        {"type": "verse", "number": 1, "content": ["IRENÃ†US: â€œto bring\xa0them", "HorÃ&brvbr Paulin\u00e6"]}]}
+    assert [r[4] for r in helloao.parse("john-gill", [("ACT", ch)])] == [
+        "At Cæsarea", "IRENÆUS: “to bring them\nHoræ Paulinæ"]
+
+
 EUSEBIUS = """<P align="center">CANON I: The Four Gospels</P></B><TABLE><TR>
 <TD><B>Mt</B></TD><TD>Mk</TD><TD>Lk</TD><TD>Jn</TD><TD>&nbsp;</TD><TD>Mt</TD><TD>Mk</TD><TD>Lk</TD><TD>Jn</TD></TR>
 <TR><TD>8</TD><TD>2</TD><TD>7</TD><TD>10</TD><TD>&nbsp;</TD><TD></TD><TD></TD><TD></TD><TD></TD></TR></TABLE>

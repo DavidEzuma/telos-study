@@ -8,6 +8,7 @@ Chapter introductions are stored as verse 0..0.
 import re
 
 from telos.books import book
+from telos.importers.theographic import clean
 from telos.refs import find_book
 
 API = "https://bible.helloao.org/api/c/"
@@ -22,6 +23,13 @@ COMMENTARIES = {
     "tyndale": ("Tyndale Open Study Notes", False, "CC BY-SA 4.0",
                 "Tyndale Open Study Notes, Tyndale House Publishers (tyndaleopenresources.com); via bible.helloao.org"),
 }
+
+
+def _clean(text):
+    """Shared repair (double-encoded UTF-8, lost nbsp) + JFB's mangled broken bar: 'CÃ&brvbrsarea' = 'Ã¦' = 'æ'."""
+    return clean(text.replace("&brvbr", "\u00a6"))
+
+
 _LABEL = re.compile(r"^\s*\d+:(\d+)[-–](\d+)\b")
 
 
@@ -31,9 +39,9 @@ def parse(cid, chapters):
     for usfm, data in chapters:
         b, ch = find_book(usfm), data["number"]
         last = book(b).verses[ch - 1] if ch <= book(b).chapters else 999
-        if (intro := (data.get("introduction") or "").strip()):
+        if (intro := _clean(data.get("introduction") or "").strip()):
             yield b, ch, 0, 0, intro
-        entries = [(e["number"], "\n".join(x for x in e["content"] if isinstance(x, str)).strip())
+        entries = [(e["number"], _clean("\n".join(x for x in e["content"] if isinstance(x, str))).strip())
                    for e in data["content"] if e.get("type") == "verse"]
         entries = [e for e in entries if e[1]]
         for i, (v, text) in enumerate(entries):

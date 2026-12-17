@@ -90,7 +90,7 @@ parallels(set_id, resource, label, book, chapter, verse, end_chapter, end_verse)
 entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT)  -- person|place|event; data = Theographic fields JSON (link fields hold entity ids) for the Phase 3 Factbook
 entity_verses(entity, book, chapter, verse)
 bsb_words(book, chapter, verse, pos, strongs, english)                  -- strongs = base number (H0430, G0026)
--- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library; `--entities` re-imports Theographic)
+-- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library; `--entities` / `--commentaries` re-import Theographic / commentaries)
 verses_fts USING fts5(text, bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED)  -- unicode61, diacritics folded
 bsb_english(word, strongs, n, PRIMARY KEY(word, strongs))               -- lowercased words of bsb_words.english -> rendering count
 ```

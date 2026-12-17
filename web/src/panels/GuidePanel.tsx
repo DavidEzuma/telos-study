@@ -4,7 +4,7 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import { ChevronRight, GripVertical, Plus, Search, X } from 'lucide-react'
 import { AnimatePresence, motion, Reorder, useDragControls } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { Location } from '../linking'
 import { fmtRef, get, refKey, setSettings, useReducedMotion, useStore } from '../store'
@@ -14,7 +14,7 @@ import { LinkBadge } from '../ui/LinkBadge'
 import { Popover } from '../ui/Popover'
 import { currentRef, getDock, resolveWord, setLocation } from '../workspace'
 import { usePanelParams } from './hooks'
-import { MoreButton, RENDERERS } from './sections'
+import { MoreButton, RENDERERS, type SectionProps } from './sections'
 
 const NAME: Record<GuideKind, string> = { passage: 'Passage Guide', word: 'Bible Word Study' }
 // collapsed until the user opens them (and so never fetched until then)
@@ -107,7 +107,8 @@ export function GuidePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
           ) : (
             <Handoff loading={loading && desc?.key !== key} skeleton={<SkeletonLines widths={[40, 100, 100, 100]} />}>
               {desc && (
-                <SectionStack key={`${kind}:${desc.key}`} kind={kind} gkey={desc.key} shown={shown} panelId={panel.id}
+                <SectionStack key={`${kind}:${desc.key}`} gkey={desc.key} shown={shown} panelId={panel.id} renderers={RENDERERS}
+                  load={(id, offset, signal) => api.section(kind, id, desc.key, offset, signal)}
                   isOpen={(id) => prefs.open?.[id] ?? !CLOSED_BY_DEFAULT.has(id)}
                   setOpen={(id, v) => savePrefs((c) => ({ open: { ...c.open, [id]: v } }))}
                   remove={(id) => savePrefs((c) => ({ removed: [...(c.removed ?? []), id] }))}
@@ -122,20 +123,26 @@ export function GuidePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
 }
 
 type Desc = GuideDesc['sections'][number]
-/** Keyed by guide key: a new key remounts every section (fresh state, in-flight requests aborted). */
-function SectionStack({ kind, gkey, shown, panelId, isOpen, setOpen, remove, reorder }: {
-  kind: GuideKind; gkey: string; shown: Desc[]; panelId: string
-  isOpen: (id: string) => boolean; setOpen: (id: string, v: boolean) => void; remove: (id: string) => void; reorder: (ids: string[]) => void
+type Loader = (id: string, offset: number, signal: AbortSignal) => Promise<SectionData>
+type Renderers = Record<string, (p: SectionProps) => ReactNode>
+/**
+ * Keyed by guide key: a new key remounts every section (fresh state, in-flight requests aborted).
+ * Shared by the guides and the Factbook: `load` fetches one page of a section, `initial` holds first pages
+ * that came with the descriptor (Factbook), `renderers` maps section id → renderer.
+ */
+export function SectionStack({ gkey, shown, panelId, isOpen, setOpen, remove, reorder, load, initial, renderers }: {
+  gkey: string; shown: Desc[]; panelId: string; load: Loader; initial?: Record<string, SectionData>; renderers: Renderers
+  isOpen: (id: string) => boolean; setOpen: (id: string, v: boolean) => void; remove?: (id: string) => void; reorder?: (ids: string[]) => void
 }) {
   // sections that came back empty for this key are hidden (SPEC); collapsed ones stay until opened
   const [empty, setEmpty] = useState<Set<string>>(new Set())
   const visible = shown.filter((s) => !empty.has(s.id))
   return (
     <Reorder.Group as="div" axis="y" className="g-sections" values={visible.map((s) => s.id)}
-      onReorder={(ids) => reorder([...(ids as string[]), ...shown.filter((s) => empty.has(s.id)).map((s) => s.id)])}>
+      onReorder={(ids) => reorder?.([...(ids as string[]), ...shown.filter((s) => empty.has(s.id)).map((s) => s.id)])}>
       {visible.map((s) => (
-        <Section key={s.id} kind={kind} gkey={gkey} s={s} panelId={panelId} open={isOpen(s.id)}
-          onToggle={() => setOpen(s.id, !isOpen(s.id))} onRemove={() => remove(s.id)}
+        <Section key={s.id} s={s} panelId={panelId} open={isOpen(s.id)} load={load} initial={initial?.[s.id]} Render={renderers[s.id]}
+          onToggle={() => setOpen(s.id, !isOpen(s.id))} onRemove={remove && (() => remove(s.id))} draggable={!!reorder}
           onEmpty={() => setEmpty((e) => new Set(e).add(s.id))} />
       ))}
       {!visible.length && <div className="empty"><p>Nothing in the library for {gkey}.</p></div>}
@@ -145,13 +152,13 @@ function SectionStack({ kind, gkey, shown, panelId, isOpen, setOpen, remove, reo
 
 const SKELETON = [92, 100, 84, 96, 58]
 
-function Section({ kind, gkey, s, panelId, open, onToggle, onRemove, onEmpty }: {
-  kind: GuideKind; gkey: string; s: Desc; panelId: string; open: boolean
-  onToggle: () => void; onRemove: () => void; onEmpty: () => void
+function Section({ s, panelId, open, onToggle, onRemove, onEmpty, load: fetchPage, initial, Render, draggable }: {
+  s: Desc; panelId: string; open: boolean; load: Loader; initial?: SectionData; Render?: Renderers[string]; draggable: boolean
+  onToggle: () => void; onRemove?: () => void; onEmpty: () => void
 }) {
   const controls = useDragControls()
   const rm = useReducedMotion()
-  const [data, setData] = useState<SectionData | null>(null)
+  const [data, setData] = useState<SectionData | null>(initial ?? null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const ac = useRef<AbortController | null>(null)
@@ -160,7 +167,7 @@ function Section({ kind, gkey, s, panelId, open, onToggle, onRemove, onEmpty }: 
     const c = (ac.current = new AbortController())
     setBusy(true)
     setFailed(false)
-    api.section(kind, s.id, gkey, offset, c.signal)
+    fetchPage(s.id, offset, c.signal)
       .then((d) => {
         if (!offset && !d.items.length) return onEmpty()
         setData((prev) => (offset && prev ? { ...d, items: [...prev.items, ...d.items] } : d))
@@ -171,23 +178,26 @@ function Section({ kind, gkey, s, panelId, open, onToggle, onRemove, onEmpty }: 
   // lazy run: only on the first expand
   useEffect(() => { if (open && !data && !busy) load(0) }, [open])
   useEffect(() => () => ac.current?.abort(), [])
-  const Render = RENDERERS[s.id]
 
   return (
     <Reorder.Item as="section" value={s.id} dragListener={false} dragControls={controls} className="g-section" data-open={open}
       whileDrag={{ scale: 1.01, boxShadow: 'var(--shadow-2)', zIndex: 2 }}>
       <header className="g-section-head">
-        <button className="g-grip" aria-label={`Drag ${s.title} to reorder`} title="Drag to reorder" onPointerDown={(e) => controls.start(e)}>
-          <GripVertical size={14} strokeWidth={1.75} />
-        </button>
+        {draggable ? (
+          <button className="g-grip" aria-label={`Drag ${s.title} to reorder`} title="Drag to reorder" onPointerDown={(e) => controls.start(e)}>
+            <GripVertical size={14} strokeWidth={1.75} />
+          </button>
+        ) : <span className="g-grip-gap" />}
         <button className="g-toggle" aria-expanded={open} onClick={onToggle}>
           <ChevronRight className="g-chev" size={15} strokeWidth={1.75} />
           <span>{s.title}</span>
           {data && <span className="g-count">{data.total}</span>}
         </button>
-        <button className="icon-btn small g-remove" aria-label={`Remove ${s.title}`} title="Remove section" onClick={onRemove}>
-          <X size={14} strokeWidth={1.75} />
-        </button>
+        {onRemove && (
+          <button className="icon-btn small g-remove" aria-label={`Remove ${s.title}`} title="Remove section" onClick={onRemove}>
+            <X size={14} strokeWidth={1.75} />
+          </button>
+        )}
       </header>
       <AnimatePresence initial={false}>
         {open && (
@@ -254,7 +264,18 @@ function KeyField({ kind, display, onSubmit }: { kind: GuideKind; display: strin
       const t = text.toLowerCase()
       const strongs = /^[GH]\d{1,4}[A-Z]?$/i.test(text) ? [{ label: text.toUpperCase(), detail: 'Strong’s number', loc: { word: { strongs: text.toUpperCase() } } }] : []
       const fits = words.filter((w) => !t || text === display || [w.lemma, w.translit, w.gloss, w.strongs].some((x) => x?.toLowerCase().includes(t)))
-      return setItems([...strongs, ...fits.map((w) => ({ label: w.lemma, script: w.strongs, detail: `${w.gloss} · ${w.strongs}`, loc: { word: { strongs: w.strongs, lemma: w.lemma } } }))])
+      const opt = (w: { strongs: string; lemma: string; gloss: string }, extra = '') =>
+        ({ label: w.lemma, script: w.strongs, detail: `${w.gloss} · ${w.strongs}${extra}`, loc: { word: { strongs: w.strongs, lemma: w.lemma } } })
+      const local = fits.map((w) => opt(w))
+      setItems([...strongs, ...local])
+      if (!t || text === display || strongs.length) return
+      // Bible-wide matches (English gloss, lemma, transliteration) after the passage's own words
+      const ac = new AbortController()
+      const timer = setTimeout(() => api.lexiconSearch(text, 10, ac.signal).then((hits) => {
+        const seen = new Set(local.map((o) => o.script))
+        setItems([...local, ...hits.filter((h) => !seen.has(h.strongs)).map((h) => opt(h, ` · ${h.count.toLocaleString()}×`))])
+      }).catch(() => {}), 120)
+      return () => { clearTimeout(timer); ac.abort() }
     }
     if (!text || text === display) return setItems([])
     let live = true
@@ -297,7 +318,7 @@ function KeyField({ kind, display, onSubmit }: { kind: GuideKind; display: strin
         onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} />
       <Popover open={editing && (items.length > 0 || bad)} anchor={box.current} className="key-suggest">
         <div className="menu" role="listbox">
-          {bad && <p className="muted pad">{kind === 'passage' ? 'Not a passage Telos can read.' : 'No such word here — try a Strong’s number (G26, H2617).'}</p>}
+          {bad && <p className="muted pad">{kind === 'passage' ? 'Not a passage Telos can read.' : 'No such word in the lexicon — try a Strong’s number (G26, H2617).'}</p>}
           {kind === 'word' && items.length > 0 && <div className="menu-title">{q?.trim() && q !== display ? 'Matches' : `Words in ${fmtRef(currentRef())}`}</div>}
           {items.map((o, i) => (
             <button key={o.label + o.detail} role="option" aria-selected={i === index} className="menu-item go-item"

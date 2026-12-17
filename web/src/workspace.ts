@@ -3,14 +3,17 @@ import type { AddPanelPositionOptions, DockviewApi, DockviewGroupPanel, IDockvie
 import { api } from './api/client'
 import { byRecency, DEFAULT_LINK, join, publish, suppress, track, type Location } from './linking'
 import { get, isHebrew, set, setSettings } from './store'
-import type { GuideKind, Layout, LayoutMeta, LinkMode, LinkSet, PanelKind, PanelParams, Ref, Suggestion, WordKey } from './types'
+import type { GuideKind, Layout, LayoutMeta, LinkMode, LinkSet, PanelKind, PanelParams, Ref, SearchState, Suggestion, WordKey } from './types'
 
 let dock: DockviewApi
 export const setDock = (d: DockviewApi) => { dock = d; track(d) }
 export const getDock = () => dock as DockviewApi | undefined
 
 const uid = () => Math.random().toString(36).slice(2, 10)
-const TITLES: Record<PanelKind, string> = { bible: 'Bible', home: 'Home', newtab: 'New tab', passageGuide: 'Passage Guide', wordStudy: 'Word Study' }
+const TITLES: Record<PanelKind, string> = {
+  bible: 'Bible', home: 'Home', newtab: 'New tab', passageGuide: 'Passage Guide', wordStudy: 'Word Study',
+  factbook: 'Factbook', search: 'Search', notes: 'Notes', library: 'Library', book: 'Book', info: 'Information', passageList: 'Passage Lists',
+}
 const DEFAULT_REF: Ref = { book: 43, chapter: 1 }
 
 export const paramsOf = (p: IDockviewPanel) => (p.params ?? { linkSet: null }) as PanelParams
@@ -79,6 +82,39 @@ export function openGuide(kind: GuideKind, loc?: Location) {
   return p
 }
 
+/**
+ * Open a tool panel (Factbook, Search, Notes, Library, PDF reader, Information, Passage Lists). One of each kind is
+ * reused and retargeted with `params`; a new one opens beside the active group (or replaces a launcher tab).
+ */
+export function openTool(kind: PanelKind, params: Partial<PanelParams> = {}) {
+  const existing = byRecency().find((p) => p.api.component === kind)
+  if (existing) {
+    if (Object.keys(params).length) existing.api.updateParameters({ ...paramsOf(existing), ...params })
+    existing.api.setActive()
+    return existing
+  }
+  const active = dock.activePanel
+  const position: AddPanelPositionOptions | undefined = active?.api.component === 'newtab'
+    ? { referencePanel: active, direction: 'within' }
+    : active ? { referenceGroup: active.group, direction: 'right' } : undefined
+  const p = addPanel(kind, params, position)
+  if (active?.api.component === 'newtab') active.api.close()
+  return p
+}
+export const openFactbook = (fb?: string) => openTool('factbook', fb ? { fb } : {})
+export const openSearch = (search?: Partial<SearchState>) => {
+  const cur = dock.panels.find((p) => p.api.component === 'search')
+  const prev = (cur && paramsOf(cur).search) ?? { kind: 'bible', q: '' }
+  return openTool('search', search ? { search: { ...prev, ...search } } : {})
+}
+export const openBook = (pdf: number, page = 1) => openTool('book', { pdf, page })
+
+/** Ctrl+Shift+R: reverse interlinear on the active BSB panel (else the most recent one). */
+export function toggleInterlinear() {
+  const p = byRecency().find((x) => x.api.component === 'bible' && paramsOf(x).bible === 'BSB')
+  if (p) p.api.updateParameters({ ...paramsOf(p), interlinear: !paramsOf(p).interlinear })
+}
+
 /** Ctrl+G: Passage Guide for the active panel's reference. */
 export const guideForActive = () =>
   openGuide('passage', { ref: (dock.activePanel && paramsOf(dock.activePanel).ref) ?? currentRef() })
@@ -129,32 +165,21 @@ export function setPanelLink(panel: IDockviewPanel, linkSet: LinkMode) {
 }
 
 /**
- * Word lookup for `word love` / the Word Study key field: a Strong's number is used as is; anything else is
- * matched against the glosses and lemmas of the original-language text of the current chapter.
- * ponytail: chapter-local only — a whole-lexicon English search needs a backend endpoint (Phase 3 search).
+ * Word lookup for `word love` / the Word Study key field: a Strong's number is used as is; anything else
+ * (English gloss, lemma, transliteration) goes to the Bible-wide /api/lexicon/search, most frequent first.
  */
-export async function resolveWord(text: string, ref = currentRef()): Promise<WordKey | null> {
+export async function resolveWord(text: string): Promise<WordKey | null> {
   const q = text.trim()
   const m = /^([GH])0*(\d{1,4})([A-Z]?)$/i.exec(q)
   if (m) return { strongs: `${m[1].toUpperCase()}${m[2]}${m[3].toUpperCase()}` }
-  const bible = originalFor(ref.book)
-  if (!bible || !q) return null
-  const chapter = await api.chapter(bible, ref.book, ref.chapter).catch(() => null)
-  const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f\u0591-\u05C7]/g, '').toLowerCase()
-  const word = new RegExp(`\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i')
-  const hits = new Map<string, { n: number; key: WordKey }>()
-  for (const v of chapter?.verses ?? []) for (const t of v.tokens ?? []) {
-    if (!t.strongs || !(word.test(t.gloss) || plain(t.lemma) === plain(q))) continue
-    const h = hits.get(t.strongs) ?? { n: 0, key: { strongs: t.strongs, lemma: t.lemma } }
-    h.n++
-    hits.set(t.strongs, h)
-  }
-  return [...hits.values()].sort((a, b) => b.n - a.n)[0]?.key ?? null
+  if (!q) return null
+  const hit = (await api.lexiconSearch(q, 1).catch(() => []))[0]
+  return hit ? { strongs: hit.strongs, lemma: hit.lemma } : null
 }
 
 // ---- layouts -------------------------------------------------------------
 
-export const BUILTINS = ['Single Bible', 'Two Bibles side by side', 'Bible + Original', 'Study (Bible + guide area)', 'Three columns', 'Reading focus']
+export const BUILTINS = ['Single Bible', 'Two Bibles side by side', 'Bible + Original', 'Study (Bible + guide area)', 'Three columns', 'Reading focus', 'Research']
 export const DEFAULT_LAYOUT = BUILTINS[3]
 
 /** Built-in layouts are constructed here by name (keyword match, so backend naming can vary). */
@@ -179,6 +204,13 @@ export function buildBuiltin(name: string) {
     addPanel('wordStudy', { linkSet: 'follow' }, { referencePanel: guide, direction: 'below' })
     first.api.setSize({ width: dock.width * 0.5 })
     guide.api.setSize({ height: dock.height * 0.56 })
+  } else if (n.includes('research')) {
+    // Bible over Information | Search over Factbook (the Factbook follows word selections in set A)
+    const search = addPanel('search', { search: { kind: 'bible', q: '' } }, { referencePanel: first, direction: 'right' })
+    addPanel('info', {}, { referencePanel: first, direction: 'below' })
+    addPanel('factbook', {}, { referencePanel: search, direction: 'below' })
+    first.api.setSize({ width: dock.width * 0.5, height: dock.height * 0.64 })
+    search.api.setSize({ height: dock.height * 0.5 })
   }
   first.api.setActive()
 }
@@ -220,8 +252,9 @@ export async function loadLayout(name: string) {
 
 export async function refreshLayouts() {
   let list: LayoutMeta[] = await api.layouts()
-  if (!list.some((l) => l.builtin))
-    list = [...BUILTINS.map((name) => ({ name, builtin: true, pinned: false, updated: null })), ...list]
+  // built-ins the backend has not seeded (e.g. Research, added in Phase 3) are listed too; they are built by name
+  const missing = BUILTINS.filter((name) => !list.some((l) => l.name.toLowerCase() === name.toLowerCase()))
+  list = [...missing.map((name) => ({ name, builtin: true, pinned: false, updated: null })), ...list]
   set({ layouts: list })
 }
 
@@ -283,6 +316,19 @@ export async function runCommand(text: string, panelId?: string): Promise<boolea
     openBible(bible.id, parsed?.ref)
     return true
   }
+  const tool = isToolCommand(q) && TOOL_COMMAND.exec(q)
+  if (tool) {
+    const [, cmd, arg = ''] = tool
+    const c = cmd.toLowerCase()
+    if (c === 'search' || c === 'find') return openSearch(arg ? { q: arg } : undefined), true
+    if (c === 'factbook' || c === 'fb') {
+      if (!arg) return openFactbook(), true
+      const hit = (await api.factbookSuggest(arg))[0]
+      return !!hit && (openFactbook(hit.key), true)
+    }
+    openTool(c === 'notes' ? 'notes' : c === 'library' ? 'library' : c === 'info' ? 'info' : 'passageList')
+    return true
+  }
   const guide = GUIDE_COMMAND.exec(q)
   if (guide) {
     if (/^(word|wordstudy|word\s+study)$/i.test(guide[1])) {
@@ -300,6 +346,12 @@ export async function runCommand(text: string, panelId?: string): Promise<boolea
 
 /** `guide|passage guide|study <ref>` and `word|wordstudy|word study <G26|H2617|love>`. */
 export const GUIDE_COMMAND = /^(passage\s+guide|guide|study|word\s+study|wordstudy|word)\s+(.+)$/i
+/** `search|find <q>`, `factbook|fb <q>` (argument optional), and the bare panel names `notes`, `library`, `info`, `lists`. */
+export const TOOL_COMMAND = /^(search|find|factbook|fb|notes|library|info|lists)(?:\s+(.+))?$/i
+export const isToolCommand = (q: string) => {
+  const m = TOOL_COMMAND.exec(q.trim())
+  return !!m && (!m[2] || /^(search|find|factbook|fb)$/i.test(m[1]))
+}
 
 /**
  * Run a /api/suggest item by its action type. Returns true when done, false when it failed,
@@ -311,6 +363,7 @@ export async function runSuggestion(s: Suggestion, panelId?: string): Promise<bo
     case 'goto': if (a.ref) return navigate(a.ref, panelId), true; break
     case 'open': if (a.bible) return openBible(a.bible, a.ref), true; break
     case 'layout': return loadLayout(a.name ?? s.label).then(() => true)
+    case 'wordstudy': if (a.strongs) return openGuide('word', { word: { strongs: a.strongs } }), true; break
     case 'complete': if (a.text) return a.text
   }
   return runCommand(s.label, panelId) // unknown action type: treat the label as typed text

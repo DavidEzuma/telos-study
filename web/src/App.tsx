@@ -5,8 +5,10 @@ import { api, usingMock } from './api/client'
 import { Dock } from './shell/Dock'
 import { GoBox } from './shell/GoBox'
 import { Rail } from './shell/Rail'
-import { openGo, set, useMedia, useReducedMotion, useStore } from './store'
-import { buildBuiltin, closeActive, DEFAULT_LAYOUT, guideForActive, newTab, refreshLayouts, restoreLast, setDock, snapshot } from './workspace'
+import { loadNotebooks, loadStyles, openGo, set, useMedia, useReducedMotion, useStore } from './store'
+import {
+  buildBuiltin, closeActive, DEFAULT_LAYOUT, guideForActive, newTab, openSearch, refreshLayouts, restoreLast, setDock, snapshot, toggleInterlinear,
+} from './workspace'
 
 const SNAPSHOT_EVERY = 5 * 60 * 1000
 
@@ -34,7 +36,7 @@ export function App() {
     Promise.all([api.settings(), api.bibles(), api.books()])
       .then(([settings, bibles, books]) => {
         set((s) => ({ settings: { ...s.settings, ...settings }, bibles, books }))
-        return refreshLayouts().catch(() => {})
+        return Promise.all([refreshLayouts().catch(() => {}), loadStyles(), loadNotebooks()])
       })
       .then(() => setBoot('ready'), () => setBoot('error'))
   }, [boot])
@@ -42,9 +44,11 @@ export function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
-      const hit = (e.ctrlKey || e.metaKey) && !e.altKey
-        ? k === 'k' ? openGo : k === 'w' ? closeActive : k === 't' ? newTab : k === 'g' ? guideForActive : null
-        : e.altKey && k === 'd' ? openGo : null
+      const hit = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey
+        ? k === 'f' ? () => openSearch() : k === 'r' ? toggleInterlinear : null
+        : (e.ctrlKey || e.metaKey) && !e.altKey
+          ? k === 'k' ? openGo : k === 'w' ? closeActive : k === 't' ? newTab : k === 'g' ? guideForActive : null
+          : e.altKey && k === 'd' ? openGo : null
       if (!hit) return
       e.preventDefault()
       hit()

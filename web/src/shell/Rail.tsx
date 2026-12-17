@@ -1,16 +1,20 @@
 // Left rail (narrow / wide) and its origin-aware flyouts: Bibles, Layouts, Settings.
 import {
-  BookOpen, Compass, Home, Languages, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Trash2,
+  BookMarked, BookOpen, Compass, Home, Info, Languages, LayoutGrid, Library, ListOrdered, PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Search,
+  Settings as SettingsIcon, StickyNote, TextSearch, Trash2,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { usingMock } from '../api/client'
+import { StyleManager } from '../panels/NotesPanel'
 import { fmtRef, openGo, setFlyout, setSettings, useStore, type Flyout } from '../store'
-import type { LayoutMeta } from '../types'
+import type { LayoutMeta, PanelKind } from '../types'
 import { HoldButton, ProgressButton, Segmented, Toggle } from '../ui/controls'
 import { LiquidHeart } from '../ui/effects'
 import { GlideIndicator } from '../ui/GlideIndicator'
 import { Popover } from '../ui/Popover'
-import { currentRef, deleteLayout, loadLayout, openBible, openGuide, openHome, renameLayout, restoreLast, saveLayout, togglePin } from '../workspace'
+import {
+  currentRef, deleteLayout, loadLayout, openBible, openGuide, openHome, openTool, renameLayout, restoreLast, saveLayout, togglePin,
+} from '../workspace'
 
 const ITEMS = [
   { id: 'home', icon: Home, label: 'Home' },
@@ -18,7 +22,19 @@ const ITEMS = [
   { id: 'bibles', icon: BookOpen, label: 'Bibles' },
   { id: 'layouts', icon: LayoutGrid, label: 'Layouts' },
   { id: 'guides', icon: Compass, label: 'Guides', hint: 'Ctrl+G' },
+  { id: 'search', icon: TextSearch, label: 'Search', hint: 'Ctrl+Shift+F' },
+  { id: 'factbook', icon: BookMarked, label: 'Factbook' },
+  { id: 'info', icon: Info, label: 'Information' },
+  { id: 'notes', icon: StickyNote, label: 'Notes' },
+  { id: 'passageList', icon: ListOrdered, label: 'Passage Lists' },
+  { id: 'library', icon: Library, label: 'Library' },
 ]
+// rail item lit for the active panel kind
+const KIND_ITEM: Record<string, string> = {
+  home: 'home', bible: 'bibles', passageGuide: 'guides', wordStudy: 'guides', search: 'search', factbook: 'factbook', info: 'info',
+  notes: 'notes', passageList: 'passageList', library: 'library', book: 'library',
+}
+const TOOLS = new Set(['search', 'factbook', 'info', 'notes', 'passageList', 'library'])
 
 export function Rail() {
   const wide = useStore((s) => s.settings.railWide)
@@ -26,10 +42,11 @@ export function Rail() {
   const goOpen = useStore((s) => s.go.open)
   const activeKind = useStore((s) => s.activeKind)
   const refs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const active = flyout ?? (goOpen ? 'go' : activeKind === 'home' ? 'home' : activeKind === 'bible' ? 'bibles' : activeKind === 'passageGuide' || activeKind === 'wordStudy' ? 'guides' : null)
+  const active = flyout ?? (goOpen ? 'go' : KIND_ITEM[activeKind ?? ''] ?? null)
   const click = (id: string) => {
     if (id === 'home') { setFlyout(null); openHome() }
     else if (id === 'go') openGo()
+    else if (TOOLS.has(id)) { setFlyout(null); openTool(id as PanelKind) }
     else setFlyout(flyout === id ? null : (id as Flyout))
   }
   const item = (it: { id: string; icon: typeof Home; label: string; hint?: string }) => (
@@ -186,7 +203,9 @@ function SettingsFlyout() {
         <span>Reduce motion<small>{s.reducedMotion === 'on' ? 'Animations are off' : 'Follows your system setting'}</small></span>
         <Toggle label="Reduce motion" checked={s.reducedMotion === 'on'} onChange={(on) => setSettings({ reducedMotion: on ? 'on' : 'system' })} />
       </div>
-      <p className="muted small pad">Telos Study · Phase 2{usingMock ? ' · mock data' : ''}</p>
+      <div className="menu-title">Highlight styles</div>
+      <StyleManager />
+      <p className="muted small pad">Telos Study · Phase 3{usingMock ? ' · mock data' : ''}</p>
     </div>
   )
 }

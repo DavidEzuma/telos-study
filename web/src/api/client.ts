@@ -1,5 +1,7 @@
 import type {
-  Bible, Book, Chapter, GuideDesc, GuideKind, Layout, LayoutMeta, Lexicon, ParseResult, RefItem, SectionData, Settings, SnapshotMeta, Suggestion,
+  Bible, Book, Chapter, FactbookReport, FactbookSuggestion, GuideDesc, GuideKind, Highlight, HighlightStyle, Interlinear, Layout, LayoutMeta,
+  Lexicon, LexiconHit, Note, Notebook, ParseResult, PassageList, PassageListMeta, PdfPage, Ref, RefItem, Resource, SearchResult, SearchState, SectionData,
+  Settings, SnapshotMeta, Suggestion, WordInfo,
 } from '../types'
 
 // Token handoff (SPEC): launcher opens /?t=<token>; keep it in sessionStorage, strip it from the URL.
@@ -52,6 +54,8 @@ export const api = {
   chapter: (bible: string, book: number, chapter: number) =>
     cached(chapters, `${bible}/${book}/${chapter}`, () =>
       req<Chapter>('GET', `/chapter?bible=${q(bible)}&book=${book}&chapter=${chapter}`)),
+  lexiconSearch: (text: string, limit = 10, signal?: AbortSignal) =>
+    req<LexiconHit[]>('GET', `/lexicon/search?q=${q(text)}&limit=${limit}`, undefined, false, signal),
   lexicon: (strongs: string) => cached(lexicon, strongs, () => req<Lexicon>('GET', `/lexicon/${q(strongs)}`)),
   layouts: () => req<LayoutMeta[]>('GET', '/layouts'),
   layout: (name: string) => req<Layout>('GET', `/layouts/${q(name)}`),
@@ -69,4 +73,59 @@ export const api = {
   xrefs: (ref: string, offset: number, limit = 5) =>
     req<{ items: RefItem[]; total: number; more: boolean }>('GET', `/xrefs?ref=${q(ref)}&offset=${offset}&limit=${limit}`),
   putSettings: (patch: Partial<Settings>) => req<unknown>('PUT', '/settings', patch),
+
+  // ---- Phase 3 ----
+  factbookSuggest: (text: string, signal?: AbortSignal) =>
+    req<FactbookSuggestion[]>('GET', `/factbook/suggest?q=${q(text)}`, undefined, false, signal),
+  factbook: (key: string, lens?: string, signal?: AbortSignal) =>
+    req<FactbookReport>('GET', `/factbook/${q(key)}${lens ? `?lens=${q(lens)}` : ''}`, undefined, false, signal),
+  factbookSection: (key: string, id: string, offset: number, signal?: AbortSignal) =>
+    req<SectionData>('GET', `/factbook/${q(key)}/section/${q(id)}?offset=${offset}&limit=50`, undefined, false, signal),
+  search: (s: SearchState, offset = 0, signal?: AbortSignal) => {
+    const p = new URLSearchParams({ kind: s.kind, q: s.q, offset: String(offset), limit: '50' })
+    if (s.bibles?.length && s.kind !== 'books') p.set('bible', s.bibles.join(','))
+    if (s.range && s.kind !== 'books') p.set('range', s.range)
+    if (s.view === 'aligned' && s.parallel?.length) p.set('parallel', s.parallel.join(','))
+    return req<SearchResult>('GET', `/search?${p}`, undefined, false, signal)
+  },
+  passageLists: () => req<PassageListMeta[]>('GET', '/passage-lists'),
+  passageList: (id: number) => req<PassageList>('GET', `/passage-lists/${id}`),
+  createPassageList: (body: { name: string; items?: { ref: Ref | string }[]; search?: Partial<SearchState> & { bible?: string } }) =>
+    req<PassageList>('POST', '/passage-lists', body),
+  putPassageList: (id: number, body: Partial<Pick<PassageList, 'name' | 'items'>>) => req<PassageList>('PUT', `/passage-lists/${id}`, body),
+  deletePassageList: (id: number) => req<void>('DELETE', `/passage-lists/${id}`),
+  highlights: (bible: string, book: number, chapter: number) =>
+    req<Highlight[]>('GET', `/highlights?bible=${q(bible)}&book=${book}&chapter=${chapter}`),
+  addHighlight: (body: { style: number; ref: Ref; bible?: string | null; startWord?: number; endWord?: number }) =>
+    req<Highlight>('POST', '/highlights', body),
+  deleteHighlight: (id: number) => req<void>('DELETE', `/highlights/${id}`),
+  styles: () => req<HighlightStyle[]>('GET', '/highlight-styles'),
+  addStyle: (body: Omit<HighlightStyle, 'id'>) => req<HighlightStyle>('POST', '/highlight-styles', body),
+  putStyle: (id: number, body: Partial<HighlightStyle>) => req<HighlightStyle>('PUT', `/highlight-styles/${id}`, body),
+  deleteStyle: (id: number) => req<void>('DELETE', `/highlight-styles/${id}`),
+  notes: (f: { ref?: string; notebook?: number; q?: string } = {}) => {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(f)) if (v != null && v !== '') p.set(k, String(v))
+    return req<Note[]>('GET', `/notes?${p}`)
+  },
+  note: (id: number) => req<Note>('GET', `/notes/${id}`),
+  addNote: (body: NoteBody) => req<Note>('POST', '/notes', body),
+  putNote: (id: number, body: Partial<NoteBody>) => req<Note>('PUT', `/notes/${id}`, body),
+  deleteNote: (id: number) => req<void>('DELETE', `/notes/${id}`),
+  notebooks: () => req<Notebook[]>('GET', '/notebooks'),
+  addNotebook: (body: { name: string; palette?: string | null }) => req<Notebook>('POST', '/notebooks', body),
+  putNotebook: (id: number, body: Partial<Notebook>) => req<Notebook>('PUT', `/notebooks/${id}`, body),
+  deleteNotebook: (id: number) => req<void>('DELETE', `/notebooks/${id}`),
+  library: () => req<Resource[]>('GET', '/library'),
+  importPdf: (path: string, title?: string) => req<Resource & { refs: number }>('POST', '/library/import', { path, title: title || undefined }),
+  deletePdf: (id: number) => req<void>('DELETE', `/library/${id}`),
+  pdfPage: (id: number, page: number) => req<PdfPage>('GET', `/library/${id}/page/${page}`),
+  /** URL for an <iframe>: the token travels as ?t= (headers cannot be set there). */
+  pdfFile: (id: number, page: number) => `/api/library/${id}/file?t=${q(token())}#page=${page}`,
+  info: (bible: string, ref: string, pos: number, signal?: AbortSignal) =>
+    req<WordInfo>('GET', `/info?bible=${q(bible)}&ref=${q(ref)}&pos=${pos}`, undefined, false, signal),
+  interlinear: (book: number, chapter: number) =>
+    cached(inter, `${book}/${chapter}`, () => req<Interlinear>('GET', `/interlinear?bible=BSB&book=${book}&chapter=${chapter}`)),
 }
+const inter = new Map<string, Promise<Interlinear>>()
+export type NoteBody = { title: string; body: string; notebook?: number | null; anchors: { ref: Ref | string; bible?: string | null }[] }

@@ -23,12 +23,14 @@ export type Chapter = {
 export type Lexicon = { strongs: string; lemma: string; translit: string; gloss: string; definition: string }
 export type ParseResult = { ok: true; ref: Ref; display: string } | { ok: false; error: string }
 export type Suggestion = {
-  kind: 'reference' | 'bible' | 'layout' | 'command'
+  kind: 'reference' | 'bible' | 'layout' | 'command' | 'word'
   label: string
   detail: string
-  // backend actions: goto {ref} · open {bible, ref?} · layout {name} · complete {text}
-  action: { type?: string; ref?: Ref | null; bible?: string; name?: string; text?: string } | null
+  // backend actions: goto {ref} · open {bible, ref?} · layout {name} · complete {text} · wordstudy {strongs}
+  action: { type?: string; ref?: Ref | null; bible?: string; name?: string; text?: string; strongs?: string } | null
 }
+/** GET /api/lexicon/search: lemmas by English gloss, lemma, transliteration or Strong's, most frequent first. */
+export type LexiconHit = { strongs: string; lemma: string; translit: string; gloss: string; count: number; testament: string }
 export type LayoutMeta = { name: string; builtin: boolean; pinned: boolean; updated: string | null }
 // `pinned` is optional on PUT: the backend keeps the stored flag when it is omitted.
 // linkSets is legacy (Phase 1 kept one ref per set); it is still written for older readers and read for old layouts.
@@ -43,6 +45,10 @@ export type Settings = {
   homeCards?: string[]
   /** per guide ('passage' | 'word'): section order, removed sections, expanded state by section id */
   guides?: Record<string, GuidePrefs>
+  /** highlight style ids, most recently used first (selection toolbar shows 6; H applies the first) */
+  recentStyles?: number[]
+  /** reverse interlinear rows shown under BSB words */
+  interRows?: ('lemma' | 'strongs' | 'morph')[]
 }
 export type GuidePrefs = { order?: string[]; removed?: string[]; open?: Record<string, boolean> }
 
@@ -54,6 +60,49 @@ export type SectionData = { id: string; title: string; offset: number; limit: nu
 export type RefItem = { ref: Ref; display: string; votes?: number; text?: string }
 
 export type PanelKind = 'bible' | 'home' | 'newtab' | 'passageGuide' | 'wordStudy'
+  | 'factbook' | 'search' | 'notes' | 'library' | 'book' | 'info' | 'passageList'
 // dockview panel params; the panel kind is the dockview component name.
 // Every panel owns its location (ref / word); link sets only tell followers to pull it (src/linking.ts).
-export type PanelParams = { linkSet: LinkMode; bible?: string; ref?: Ref; word?: WordKey; focus?: boolean }
+export type PanelParams = {
+  linkSet: LinkMode; bible?: string; ref?: Ref; word?: WordKey; focus?: boolean
+  interlinear?: boolean // Bible (BSB): reverse interlinear line shown (Logos AreInterlinearsVisible)
+  fb?: string // Factbook key
+  search?: SearchState
+  pdf?: number; page?: number // PDF reader
+  list?: number // passage list id
+  note?: number // Notes panel: note to open
+}
+
+// ---- Phase 3 (docs/SPEC.md "Factbook", "Search", "Notes, highlights, notebooks") ----
+export type SearchKind = 'bible' | 'morph' | 'books'
+export type SearchView = 'verses' | 'aligned' | 'grid' | 'charts'
+export type SearchState = { kind: SearchKind; q: string; bibles?: string[]; range?: string; parallel?: string[]; view?: SearchView }
+export type SearchHit = {
+  bible?: string; ref?: Ref; display?: string; text?: string; spans: [number, number][]; parallel?: Record<string, string>
+  // morph columns
+  pos?: number; surface?: string; lemma?: string; strongs?: string; morph?: string; label?: string; gloss?: string; english?: string
+  // books
+  book?: number; title?: string; page?: number; snippet?: string
+}
+export type SearchResult = {
+  kind: SearchKind; q: string; offset: number; limit: number; items: SearchHit[]; total: number; more: boolean
+  facets: { byBook?: { book: number; name: string; count: number }[]; byBible?: { bible: string; count: number }[]; byResource?: { book: number; title: string; count: number }[] }
+}
+export type FactbookSuggestion = { key: string; kind: string; name: string; detail: string; verseCount?: number }
+export type FactbookReport = { key: string; kind: string; name: string; lens: string; lenses: string[]; sections: SectionData[] }
+export type EntityCard = { key: string; kind: 'person' | 'place' | 'event'; name: string; verseCount: number; relation?: string; date?: string; count?: number }
+
+export type HighlightKind = 'background' | 'underline' | 'text'
+export type HighlightStyle = { id: number; name: string; color: string; kind: HighlightKind; shortcut: string; palette: string }
+export type Anchor = { bible: string | null; ref: Ref; display: string }
+export type Highlight = Anchor & { id: number; style: number; notebook: number | null; startWord: number | null; endWord: number | null; color: string; kind: HighlightKind }
+export type Note = { id: number; title: string; body: string; notebook: number | null; anchors: Anchor[]; created: string; updated: string }
+export type Notebook = { id: number; name: string; palette: string | null; created: string; updated: string }
+export type PassageListMeta = { id: number; name: string; count: number; updated: string }
+export type PassageList = { id: number; name: string; items: { ref: Ref; display: string; note: string }[] }
+export type Resource = { id: string | number; kind: 'bible' | 'commentary' | 'pdf'; title: string; pages?: number; path?: string; added?: string; language?: string; license?: string }
+export type PdfPage = { book: number; title: string; page: number; pages: number; text: string; refs: { ref: Ref; pos: number }[]; file: string }
+export type InfoToken = { pos: number; surface: string; lemma: string; strongs: string; morph: string; label: string; gloss: string }
+export type WordInfo = { bible: string; ref: Ref; display: string; pos: number; token: InfoToken | null; english: string | null; bsbPos: number | null; lexicon: Lexicon | null }
+export type InterWord = { pos: number; english: string; strongs: string; lemma: string; translit: string; gloss: string; token: InfoToken | null }
+export type Interlinear = { bible: string; book: number; chapter: number; title: string; verses: { v: number; text: string; words: InterWord[] }[] }

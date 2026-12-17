@@ -11,12 +11,13 @@ const SELECT_MS = 250 // selection-driven changes are debounced; navigation fire
 const SUPPRESS_MS = 100
 
 /** Default membership per kind. Layouts persist linkSet only when it differs from this. */
-export const DEFAULT_LINK: Record<string, LinkMode> = { bible: 'A', passageGuide: 'A', wordStudy: 'A' }
+export const DEFAULT_LINK: Record<string, LinkMode> = { bible: 'A', passageGuide: 'A', wordStudy: 'A', factbook: 'A' }
 /** What each kind can follow (Logos CanNavigateToPanel). */
 const CONSUMES: Record<string, string[]> = {
   bible: ['bible', 'passageGuide'],
   passageGuide: ['bible'],
   wordStudy: ['bible', 'passageGuide'],
+  factbook: ['bible', 'passageGuide', 'wordStudy'], // word selections only: the Factbook shows the lemma
 }
 export const linkable = (kind: string) => kind in CONSUMES
 
@@ -46,6 +47,9 @@ function apply(t: IDockviewPanel, loc: Location) {
   const p = params(t)
   if (t.api.component === 'wordStudy') {
     if (loc.word && loc.word.strongs !== p.word?.strongs) t.api.updateParameters({ ...p, word: loc.word })
+  } else if (t.api.component === 'factbook') {
+    const fb = loc.word && `lemma:${loc.word.strongs}`
+    if (fb && fb !== p.fb) t.api.updateParameters({ ...p, fb })
   } else if (loc.ref && !same(loc.ref, p.ref)) {
     t.api.updateParameters({ ...p, ref: loc.ref, word: undefined })
   }

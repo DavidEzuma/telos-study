@@ -374,6 +374,38 @@ Backend (`telos/assistant.py`):
   newest snapshot; verse of the day = `home.VOTD[date.toordinal() % len]` (468 curated refs), text from `bible`.
 - Visual Copy (verse → image) is frontend-only.
 
+## Phase 3 frontend (Factbook, Search, highlights & notes, Library, Info, Passage Lists)
+
+- **Panel kinds** added: `factbook` (params `fb` = entity key, e.g. `person:paul`, `lemma:G26`), `search` (`search:
+  {kind, q, bibles?, range?, parallel?, view}`, view = verses | aligned | grid | charts), `notes` (`note?` id),
+  `passageList` (`list?` id), `library`, `book` (`pdf` id, `page`), `info`. `workspace.openTool(kind, params)` keeps one
+  panel per kind (retargets it) else adds one right of the active group. Factbook consumes link-set word/passage changes
+  (`word` → `fb: lemma:<strongs>`); entity chips in the Passage Guide open it.
+- **Factbook** reuses the Guide `SectionStack` (exported; `load(id, offset)`, `initial` = first page from the report,
+  pluggable renderers, no drag). Lens bar shows only with >1 lens. Place aliases that are raw Airtable ids (`rec…`) are
+  dropped client-side; coordinates link to OpenStreetMap.
+- **Highlight anchors / word index**: verse text renders as `[data-v=n] [data-w=i]` spans, words = `/\S+\s*/g`
+  (original-language bibles: token index). A selection covering whole verses saves a **canonical** highlight
+  (`bible: null`, verse range) that paints in every bible; a partial selection saves a bible-specific one with
+  `startWord/endWord`. Kinds: background (color-mix), underline, text colour. Keys with a selection: **H** last-used
+  style, digit = style `shortcut`, **N** new note, **R** delete overlapping highlights (no partial split). The floating
+  toolbar shows the 6 most recently used styles (`settings.recentStyles`).
+- **Notes**: margin icon per verse opens the note popover/editor (title, anchors with add-by-reference, Markdown
+  write/preview — small escaped subset, notebook select, hold-to-delete, Ctrl+Enter saves).
+- **Info** follows the hovered word (90 ms); holding Ctrl freezes it. Token bibles send `pos = index+1`; BSB words are
+  aligned to `/api/interlinear` by locating each `english` gloss in order in the verse's letters-only stream
+  (`alignWords`). KJV/WEB have no word data. **Ctrl+Shift+R** toggles the reverse interlinear under BSB (rows in
+  `settings.interRows`).
+- **Library**: import is a path field (backend `POST /library/import {path,title}`; no upload). Book reader linkifies
+  `refs` (`pos` + CITE regex length) and shows the original via `/api/library/{id}/file?t=`.
+- **Word lookups** (`word love`, Word Study key field, Go-box `word` suggestions) use `/api/lexicon/search`
+  Bible-wide; Strong's numbers pass straight through.
+- **Go box**: `search <q>`/`find`, `factbook <q>`/`fb <q>` (first suggest hit), `notes`, `library`, `info`, `lists`.
+  Rail: Search (Ctrl+Shift+F), Factbook, Info, Notes, Passage Lists, Library. Verse context menu is two columns
+  (clicked verse/word | highlight styles, note, Guide, Word Study, Factbook, Search, Copy).
+- **Research** layout (Bible | Search over Factbook, Info under Bible) is built client-side: it is not seeded by the
+  backend, so pin/rename of it 404s until it is.
+
 ## Conventions
 
 - Lazy-senior style: smallest working code, stdlib first, no speculative abstractions. One runnable check for non-trivial logic.

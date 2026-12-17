@@ -1,25 +1,68 @@
 import type { IDockviewPanelProps } from 'dockview-react'
-import { ChevronDown, ChevronLeft, ChevronRight, Compass, Languages } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import {
+  BookMarked, ChevronDown, ChevronLeft, ChevronRight, Compass, Copy, Languages, Rows3, Search, StickyNote, Trash2,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { fmtRef, isHebrew, openGo, useReducedMotion, useStore } from '../store'
-import type { Chapter, Lexicon, PanelParams, Ref, Token } from '../types'
+import { fmtRef, get, isHebrew, openGo, recentStyles, set, setSettings, useReducedMotion, useStore } from '../store'
+import type { Chapter, Highlight, HighlightStyle, InterWord, Lexicon, Note, PanelParams, Ref, Token } from '../types'
+import { HoldButton, Toggle } from '../ui/controls'
 import { Handoff, SkeletonLines } from '../ui/effects'
 import { Popover } from '../ui/Popover'
-import { defaultBible, effectiveRef, getDock, navigate, openGuide, originalFor, setLocation } from '../workspace'
+import {
+  defaultBible, effectiveRef, getDock, navigate, openFactbook, openGuide, openSearch, originalFor, setLocation,
+} from '../workspace'
+import {
+  applyStyle, NoteEditor, notesByVerse, overlapping, paintStyle, paintVerse, readSelection, removeHighlights, SelectionToolbar,
+  Swatch, verseRef, virtualAnchor, wordsOf, type Sel,
+} from './annotations'
 import { usePanelParams } from './hooks'
 
 const SKELETON = [34, 96, 100, 92, 97, 78, 100, 94, 88, 99, 61]
+const ROWS = [{ id: 'lemma', label: 'Lemma' }, { id: 'strongs', label: 'Strong’s' }, { id: 'morph', label: 'Morphology' }] as const
+type Row = (typeof ROWS)[number]['id']
+
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+/**
+ * Map each whitespace word of a BSB verse to its interlinear word: the interlinear `english` strings are found in
+ * order in the verse's letter stream (punctuation and [supplied] brackets ignored), so "heaven—the" gets "heaven".
+ */
+export function alignWords(words: string[], inter: InterWord[]): (InterWord | undefined)[] {
+  const starts: number[] = []
+  let stream = ''
+  for (const w of words) { starts.push(stream.length); stream += norm(w) }
+  const out: (InterWord | undefined)[] = Array(words.length).fill(undefined)
+  let cursor = 0
+  for (const iw of inter) {
+    const e = norm(iw.english)
+    const at = e ? stream.indexOf(e, cursor) : -1
+    if (at < 0 || at - cursor > 40) continue
+    for (let i = 0; i < words.length; i++) {
+      const a = starts[i], b = starts[i + 1] ?? stream.length
+      if (b > at && a < at + e.length) out[i] ??= iw
+    }
+    cursor = at + e.length
+  }
+  return out
+}
+
+type Menu = { anchor: HTMLElement; ref: Ref; v: number; w: number | null; sel: Sel }
+type NoteAt = { anchor: HTMLElement; notes?: Note[]; draft?: { bible: string | null; ref: Ref; display: string }[] }
 
 export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelParams>) {
   const p = usePanelParams(panel, params)
   const ref = effectiveRef(p)
   const bibles = useStore((s) => s.bibles)
   const books = useStore((s) => s.books)
+  const marks = useStore((s) => s.marks)
+  const styles = useStore((s) => s.styles)
+  const rows: Row[] = useStore((s) => s.settings.interRows) ?? ['lemma', 'strongs', 'morph']
   const rm = useReducedMotion()
   const bibleId = p.bible ?? bibles[0]?.id ?? 'BSB'
   const bible = bibles.find((b) => b.id === bibleId)
   const hebrew = isHebrew(bible)
+  const isBSB = bibleId === 'BSB'
+  const showInter = isBSB && !!p.interlinear
 
   const [data, setData] = useState<Chapter | null>(null)
   const [loading, setLoading] = useState(true)
@@ -41,6 +84,34 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
     return () => { live = false }
   }, [bibleId, ref.book, ref.chapter])
 
+  // highlights + notes of this chapter; `marks` bumps after any change anywhere
+  const [hls, setHls] = useState<Highlight[]>([])
+  const [notes, setNotes] = useState<Note[]>([])
+  useEffect(() => {
+    let live = true
+    api.highlights(bibleId, ref.book, ref.chapter).then((h) => live && setHls(h)).catch(() => live && setHls([]))
+    if (books.length) api.notes({ ref: fmtRef({ book: ref.book, chapter: ref.chapter }, books, false) })
+      .then((n) => live && setNotes(n)).catch(() => live && setNotes([]))
+    return () => { live = false }
+  }, [bibleId, ref.book, ref.chapter, marks, books])
+  const noteMap = useMemo(() => notesByVerse(notes, bibleId, ref.book, ref.chapter), [notes, bibleId, ref.book, ref.chapter])
+
+  // BSB: interlinear words (Info panel, word-level menu, reverse interlinear)
+  const [inter, setInter] = useState<Map<number, InterWord[]>>(new Map())
+  useEffect(() => {
+    if (!isBSB) return setInter(new Map())
+    let live = true
+    api.interlinear(ref.book, ref.chapter)
+      .then((d) => live && setInter(new Map(d.verses.map((v) => [v.v, v.words]))))
+      .catch(() => live && setInter(new Map()))
+    return () => { live = false }
+  }, [isBSB, ref.book, ref.chapter])
+  const aligned = useMemo(() => {
+    const m = new Map<number, (InterWord | undefined)[]>()
+    if (isBSB && data) for (const v of data.verses) m.set(v.v, alignWords(wordsOf(v.text), inter.get(v.v) ?? []))
+    return m
+  }, [isBSB, data, inter])
+
   useEffect(() => panel.setTitle(`${bibleId} · ${fmtRef(ref, books, false)}`), [panel, bibleId, ref.book, ref.chapter, books])
 
   // Follow the link set: bring the current verse into view (only scrolls if it is off-screen).
@@ -57,6 +128,8 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
 
   const [picker, setPicker] = useState(false)
   const pickerBtn = useRef<HTMLButtonElement>(null)
+  const [interMenu, setInterMenu] = useState(false)
+  const interBtn = useRef<HTMLButtonElement>(null)
   const [hover, setHover] = useState<{ el: HTMLElement; tok: Token } | null>(null)
   const hoverTimer = useRef(0)
   const enter = (el: HTMLElement, tok: Token) => {
@@ -79,6 +152,21 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
     }
   }, [hover, panel])
 
+  // Information panel: follow the hovered word (hold Ctrl to freeze it)
+  const infoTimer = useRef(0)
+  const wordPos = (v: number, w: number) => (bible?.hasTokens ? w + 1 : aligned.get(v)?.[w]?.pos)
+  const hoverInfo = (e: React.PointerEvent) => {
+    if (e.ctrlKey || e.metaKey || !data) return
+    const w = (e.target as Element).closest?.<HTMLElement>('[data-w]')
+    const v = w?.closest<HTMLElement>('[data-v]')
+    if (!w || !v) return
+    const pos = wordPos(Number(v.dataset.v), Number(w.dataset.w))
+    if (pos == null) return
+    clearTimeout(infoTimer.current)
+    infoTimer.current = window.setTimeout(() =>
+      set({ infoWord: { bible: bibleId, ref: { book: data.book, chapter: data.chapter, verse: Number(v.dataset.v) }, pos } }), 90)
+  }
+
   const go = (r: { book: number; chapter: number; verse?: number }) => navigate(r, panel.id)
   // Clicking a word selects it: the panel publishes its lemma too (debounced, as a selection change).
   const [picked, setPicked] = useState<{ el: HTMLElement; tok: Token; at: string } | null>(null)
@@ -89,16 +177,108 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
     if (self && tok.strongs) setLocation(self, { word: { strongs: tok.strongs, lemma: tok.lemma, surface: tok.surface } }, 'select')
   }
   useEffect(() => setPicked(null), [bibleId, ref.book, ref.chapter])
-  const [menu, setMenu] = useState<{ el: HTMLElement; ref: Ref } | null>(null)
+
+  // ---- selection → highlight / note ----
+  const [sel, setSel] = useState<(Sel & { rect: DOMRect }) | null>(null)
+  const read = () => setTimeout(() => body.current && setSel(readSelection(body.current)))
+  useEffect(() => {
+    // collapsed, or moved into another panel
+    const change = () => { if (!body.current || !readSelection(body.current)) setSel(null) }
+    document.addEventListener('selectionchange', change)
+    return () => document.removeEventListener('selectionchange', change)
+  }, [])
+  const done = () => { getSelection()?.removeAllRanges(); setSel(null) }
+  const style = (st: HighlightStyle | undefined, s: Sel | null = sel) => {
+    if (!st || !s || !data) return
+    applyStyle(st, bibleId, data.book, data.chapter, s).catch(() => {})
+    done()
+    setMenu(null)
+  }
+  const erase = (s: Sel | null = sel) => {
+    if (!s || !data) return
+    removeHighlights(overlapping(hls, data.chapter, s)).catch(() => {})
+    done()
+    setMenu(null)
+  }
+  const [noteAt, setNoteAt] = useState<NoteAt | null>(null)
+  const newNote = (s: Sel | null = sel, anchor?: HTMLElement) => {
+    if (!s || !data) return
+    const r = verseRef(data.book, data.chapter, s)
+    setNoteAt({ anchor: anchor ?? virtualAnchor((s as Sel & { rect?: DOMRect }).rect ?? new DOMRect()), draft: [{ bible: null, ref: r, display: fmtRef(r, books) }] })
+    done()
+    setMenu(null)
+  }
+  useEffect(() => {
+    if (!sel) return
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input, textarea, select')) return
+      const k = e.key.toLowerCase()
+      const st = k === 'h' ? recentStyles(1)[0] : get().styles.find((s) => s.shortcut && s.shortcut === e.key)
+      if (st) style(st)
+      else if (k === 'n') newNote()
+      else if (k === 'r') erase()
+      else return
+      e.preventDefault()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [sel, hls, data])
+
+  // ---- right-click: two columns (what you clicked | actions) ----
+  const [menu, setMenu] = useState<Menu | null>(null)
   const verseMenu = (e: React.MouseEvent<HTMLElement>, v: number) => {
     if (!data || v < 1) return
     e.preventDefault()
-    setMenu({ el: e.currentTarget, ref: { book: data.book, chapter: data.chapter, verse: v } })
+    const wEl = (e.target as Element).closest?.<HTMLElement>('[data-w]')
+    const n = e.currentTarget.querySelectorAll('[data-w]').length
+    const cur = body.current && readSelection(body.current)
+    const inVerse = cur && cur.start.v <= v && cur.end.v >= v
+    setMenu({
+      anchor: virtualAnchor(new DOMRect(e.clientX, e.clientY, 0, 0)),
+      ref: { book: data.book, chapter: data.chapter, verse: v }, v, w: wEl ? Number(wEl.dataset.w) : null,
+      sel: inVerse ? cur : { start: { v, w: 0 }, end: { v, w: Math.max(0, n - 1) }, whole: true, text: '' },
+    })
   }
+
   const setBible = (id: string) => { panel.updateParameters({ ...p, bible: id }); setPicker(false) }
   const current = data && data.book === ref.book && data.chapter === ref.chapter ? ref.verse : undefined
   // offered when this Bible lacks the passage: the matching original text, else the default translation
   const swap = [bible?.hasTokens ? originalFor(ref.book) : undefined, defaultBible()].find((id) => id && id !== bibleId)
+
+  const noteIcon = (v: number) => {
+    const list = noteMap.get(v)
+    return list ? (
+      <button className="note-mark" contentEditable={false} aria-label={`${list.length} note${list.length > 1 ? 's' : ''}`} title={list.map((n) => n.title || 'Untitled note').join('\n')}
+        onClick={(e) => { e.stopPropagation(); setNoteAt({ anchor: e.currentTarget, notes: list }) }}>
+        <StickyNote size={13} strokeWidth={1.75} />{list.length > 1 && <span>{list.length}</span>}
+      </button>
+    ) : null
+  }
+
+  const words = (v: number, text: string) => {
+    const ws = wordsOf(text)
+    const paint = paintVerse(hls, data!.chapter, v, ws.length)
+    const span = (i: number) => (
+      <span key={i} data-w={i} className="w" data-hl={paint[i]?.kind} style={paintStyle(paint[i])}>{ws[i]}</span>
+    )
+    if (!showInter) return ws.map((_, i) => span(i))
+    // reverse interlinear: consecutive words aligned to the same original word share one column
+    const al = aligned.get(v) ?? []
+    const cols: { iw?: InterWord; idx: number[] }[] = []
+    ws.forEach((_, i) => {
+      const last = cols[cols.length - 1]
+      if (last && al[i] && last.iw === al[i]) last.idx.push(i)
+      else cols.push({ iw: al[i], idx: [i] })
+    })
+    return cols.map((c) => (
+      <span key={c.idx[0]} className="iw-col">
+        <span className="iw-en">{c.idx.map(span)}</span>
+        {rows.includes('lemma') && <span className={/^H/.test(c.iw?.strongs ?? '') ? 'iw-row lemma script hebrew' : 'iw-row lemma script'}>{c.iw?.lemma ?? ' '}</span>}
+        {rows.includes('strongs') && <span className="iw-row mono">{c.iw?.strongs ?? ' '}</span>}
+        {rows.includes('morph') && <span className="iw-row mono">{c.iw?.token?.morph ?? ' '}</span>}
+      </span>
+    ))
+  }
 
   return (
     <div className="panel bible-panel">
@@ -110,6 +290,12 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
           {fmtRef(ref, books)}
         </button>
         <span className="spacer" />
+        {isBSB && (
+          <button ref={interBtn} className="icon-btn" aria-pressed={showInter} aria-label="Reverse interlinear" title="Reverse interlinear (Ctrl+Shift+R)"
+            onClick={() => setInterMenu(!interMenu)}>
+            <Rows3 size={16} strokeWidth={1.75} />
+          </button>
+        )}
         <button className="icon-btn" aria-label="Previous chapter" title="Previous chapter" disabled={!data?.prev} onClick={() => data?.prev && go(data.prev)}>
           <ChevronLeft size={16} strokeWidth={1.75} />
         </button>
@@ -126,8 +312,23 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
           ))}
         </div>
       </Popover>
+      <Popover open={interMenu} anchor={interBtn.current} align="end" onClose={() => setInterMenu(false)}>
+        <div className="flyout inter-menu">
+          <div className="setting">
+            <span>Reverse interlinear<small>Ctrl+Shift+R</small></span>
+            <Toggle label="Reverse interlinear" checked={showInter} onChange={(on) => panel.updateParameters({ ...p, interlinear: on })} />
+          </div>
+          {ROWS.map((r) => (
+            <label key={r.id} className="check-row">
+              <input type="checkbox" checked={rows.includes(r.id)} disabled={!showInter}
+                onChange={(e) => setSettings({ interRows: e.target.checked ? [...rows, r.id] : rows.filter((x) => x !== r.id) })} />
+              {r.label}
+            </label>
+          ))}
+        </div>
+      </Popover>
 
-      <div className="panel-body" ref={body}>
+      <div className="panel-body" ref={body} onPointerUp={read} onKeyUp={read} onPointerOver={hoverInfo}>
         <div className={`scripture ${p.focus ? 'focus' : ''}`}>
           <Handoff loading={loading} skeleton={<SkeletonLines widths={SKELETON} />}>
             {failed || (data && !data.verses.length) ? (
@@ -141,24 +342,29 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
                 <h2 className="chapter-title">{data.title}</h2>
                 {bible?.hasTokens ? (
                   <div className={hebrew ? 'tokens hebrew' : 'tokens'} dir={hebrew ? 'rtl' : 'ltr'} lang={hebrew ? 'he' : 'grc'}>
-                    {data.verses.map((v) => (
-                      <p key={v.v} className="verse" data-v={v.v} data-current={v.v === current} onContextMenu={(e) => verseMenu(e, v.v)}>
-                        {v.v > 0 && <sup className="vnum" onClick={() => go({ book: data.book, chapter: data.chapter, verse: v.v })}>{v.v}</sup>}
-                        {v.tokens?.map((tok, i) => (
-                          <span key={i} className="tok" data-picked={picked?.at === `${v.v}:${i}`}
-                            onPointerEnter={(e) => !picked && enter(e.currentTarget, tok)} onPointerLeave={leave}
-                            onClick={(e) => pick(e.currentTarget, tok, `${v.v}:${i}`)}>{tok.surface}</span>
-                        )) ?? v.text}
-                      </p>
-                    ))}
+                    {data.verses.map((v) => {
+                      const paint = paintVerse(hls, data.chapter, v.v, v.tokens?.length ?? 0)
+                      return (
+                        <p key={v.v} className="verse" data-v={v.v} data-current={v.v === current} onContextMenu={(e) => verseMenu(e, v.v)}>
+                          {noteIcon(v.v)}
+                          {v.v > 0 && <sup className="vnum" onClick={() => go({ book: data.book, chapter: data.chapter, verse: v.v })}>{v.v}</sup>}
+                          {v.tokens?.map((tok, i) => (
+                            <span key={i} data-w={i} className="tok" data-picked={picked?.at === `${v.v}:${i}`} data-hl={paint[i]?.kind} style={paintStyle(paint[i])}
+                              onPointerEnter={(e) => !picked && enter(e.currentTarget, tok)} onPointerLeave={leave}
+                              onClick={(e) => !getSelection()?.toString() && pick(e.currentTarget, tok, `${v.v}:${i}`)}>{tok.surface}</span>
+                          )) ?? v.text}
+                        </p>
+                      )
+                    })}
                   </div>
                 ) : (
-                  <p className="prose">
+                  <p className={showInter ? 'prose interlinear' : 'prose'}>
                     {data.verses.map((v) => (
                       <span key={v.v} className="verse" data-v={v.v} data-current={v.v === current} onContextMenu={(e) => verseMenu(e, v.v)}
                         onClick={() => !getSelection()?.toString() && go({ book: data.book, chapter: data.chapter, verse: v.v })}>
+                        {noteIcon(v.v)}
                         {/* verse 0 = a Psalm title */}
-                        {v.v > 0 ? <sup className="vnum">{v.v}</sup> : null}{v.v > 0 ? v.text : <em className="psalm-title">{v.text}</em>}{' '}
+                        {v.v > 0 ? <sup className="vnum">{v.v}</sup> : null}{v.v > 0 ? words(v.v, v.text) : <em className="psalm-title">{v.text}</em>}{' '}
                       </span>
                     ))}
                   </p>
@@ -178,18 +384,127 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
               onClick={() => { openGuide('word', { word: { strongs: picked.tok.strongs, lemma: picked.tok.lemma, surface: picked.tok.surface } }); setPicked(null) }}>
               <Languages size={14} strokeWidth={1.75} />Word Study
             </button>
+            <button className="btn small-btn" disabled={!picked.tok.strongs} onClick={() => { openFactbook(`lemma:${picked.tok.strongs}`); setPicked(null) }}>
+              <BookMarked size={14} strokeWidth={1.75} />Factbook
+            </button>
           </TokenCard>
         )}
       </Popover>
-      <Popover open={!!menu} anchor={menu?.el ?? null} onClose={() => setMenu(null)}>
-        {menu && (
-          <div className="menu" role="menu">
-            <button role="menuitem" className="menu-item" onClick={() => { openGuide('passage', { ref: menu.ref }); setMenu(null) }}>
-              <Compass size={15} strokeWidth={1.75} /><span>Passage Guide for {fmtRef(menu.ref, books)}</span>
-            </button>
-          </div>
+      <Popover open={!!sel && !menu && !noteAt} anchor={sel ? virtualAnchor(sel.rect) : null} side="top" align="center" onClose={() => setSel(null)}>
+        {sel && (
+          <SelectionToolbar canRemove={!!data && overlapping(hls, data.chapter, sel).length > 0}
+            onStyle={(s) => style(s)} onNote={() => newNote()} onRemove={() => erase()} />
         )}
       </Popover>
+      <Popover open={!!noteAt} anchor={noteAt?.anchor ?? null} onClose={() => setNoteAt(null)} className="note-pop">
+        {noteAt && <NotePopover at={noteAt} onClose={() => setNoteAt(null)} />}
+      </Popover>
+      <Popover open={!!menu} anchor={menu?.anchor ?? null} onClose={() => setMenu(null)}>
+        {menu && data && (
+          <VerseMenu menu={menu} data={data} bibleId={bibleId} hebrew={hebrew} styles={styles}
+            word={wordInfo(data, menu, bible?.hasTokens ?? false, aligned)}
+            canErase={overlapping(hls, data.chapter, menu.sel).length > 0}
+            onStyle={(s) => style(s, menu.sel)} onErase={() => erase(menu.sel)} onNote={() => newNote(menu.sel, menu.anchor)}
+            close={() => setMenu(null)} />
+        )}
+      </Popover>
+    </div>
+  )
+}
+
+type WordBits = { surface: string; strongs?: string; lemma?: string; gloss?: string; morph?: string }
+function wordInfo(data: Chapter, m: Menu, tokens: boolean, aligned: Map<number, (InterWord | undefined)[]>): WordBits | null {
+  if (m.w == null) return null
+  const verse = data.verses.find((v) => v.v === m.v)
+  if (!verse) return null
+  if (tokens) {
+    const t = verse.tokens?.[m.w]
+    return t ? { surface: t.surface, strongs: t.strongs, lemma: t.lemma, gloss: t.gloss, morph: t.morph } : null
+  }
+  const surface = wordsOf(verse.text)[m.w]?.replace(/[^\p{L}\p{N}’'-]/gu, '') ?? ''
+  const iw = aligned.get(m.v)?.[m.w]
+  return { surface, strongs: iw?.strongs, lemma: iw?.lemma, gloss: iw?.gloss, morph: iw?.token?.morph }
+}
+
+function VerseMenu({ menu, data, bibleId, hebrew, styles, word, canErase, onStyle, onErase, onNote, close }: {
+  menu: Menu; data: Chapter; bibleId: string; hebrew: boolean; styles: HighlightStyle[]; word: WordBits | null; canErase: boolean
+  onStyle: (s: HighlightStyle) => void; onErase: () => void; onNote: () => void; close: () => void
+}) {
+  const books = useStore((s) => s.books)
+  const display = fmtRef(menu.ref, books)
+  const text = data.verses.find((v) => v.v === menu.v)?.text ?? ''
+  const act = (fn: () => void) => () => { fn(); close() }
+  const greekOrHebrew = word?.strongs && /^H/.test(word.strongs) ? 'script hebrew' : 'script'
+  return (
+    <div className="ctx">
+      <div className="ctx-left">
+        <div className="menu-title">Verse</div>
+        <div className="ctx-what">
+          <strong>{display}</strong>
+          <p className="ctx-snippet">{text.length > 160 ? text.slice(0, 160) + '…' : text}</p>
+        </div>
+        {word && (
+          <>
+            <div className="menu-title">Word</div>
+            <div className="ctx-what">
+              <span className={hebrew ? 'script hebrew ctx-surface' : 'script ctx-surface'}>{word.surface}</span>
+              {word.lemma && <span><span className={greekOrHebrew}>{word.lemma}</span> <span className="muted">{word.gloss}</span></span>}
+              <span className="row-gap">{word.strongs && <span className="chip">{word.strongs}</span>}{word.morph && <span className="chip plain">{word.morph}</span>}</span>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="ctx-right menu" role="menu">
+        <div className="menu-title">Highlight {menu.sel.whole ? (menu.sel.start.v === menu.sel.end.v ? 'verse' : 'verses') : 'selection'}</div>
+        <div className="ctx-swatches">
+          {styles.map((s) => (
+            <button key={s.id} className="sel-style" title={s.name} aria-label={`Highlight ${s.name}`} onClick={() => onStyle(s)}><Swatch s={s} /></button>
+          ))}
+        </div>
+        {canErase && (
+          <div className="ctx-hold"><HoldButton label="Remove highlight" ms={900} onConfirm={act(onErase)}><Trash2 size={14} strokeWidth={1.75} /></HoldButton><span className="muted small">Hold to remove highlight</span></div>
+        )}
+        <button role="menuitem" className="menu-item" onClick={onNote}><StickyNote size={15} strokeWidth={1.75} /><span>Add note</span><kbd className="push">N</kbd></button>
+        <button role="menuitem" className="menu-item" onClick={act(() => openGuide('passage', { ref: menu.ref }))}>
+          <Compass size={15} strokeWidth={1.75} /><span>Passage Guide</span>
+        </button>
+        {word?.strongs && (
+          <button role="menuitem" className="menu-item" onClick={act(() => openGuide('word', { word: { strongs: word.strongs!, lemma: word.lemma } }))}>
+            <Languages size={15} strokeWidth={1.75} /><span>Word Study · <span className={greekOrHebrew}>{word.lemma}</span></span>
+          </button>
+        )}
+        <button role="menuitem" className="menu-item" onClick={act(() => openFactbook(word?.strongs ? `lemma:${word.strongs}` : `book:${data.book}`))}>
+          <BookMarked size={15} strokeWidth={1.75} /><span>Factbook · {word?.strongs ? word.lemma : books[data.book - 1]?.name}</span>
+        </button>
+        {word && (
+          <button role="menuitem" className="menu-item"
+            onClick={act(() => openSearch(word.strongs ? { kind: 'morph', q: word.strongs } : { kind: 'bible', q: word.surface, bibles: [bibleId] }))}>
+            <Search size={15} strokeWidth={1.75} /><span>Search · {word.strongs ?? word.surface}</span>
+          </button>
+        )}
+        <button role="menuitem" className="menu-item" onClick={act(() => navigator.clipboard?.writeText(`${text} (${display} ${bibleId})`).catch(() => {}))}>
+          <Copy size={15} strokeWidth={1.75} /><span>Copy verse</span>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Margin note icon → the note(s) on that verse, or a new note from a selection. */
+function NotePopover({ at, onClose }: { at: NoteAt; onClose: () => void }) {
+  const [i, setI] = useState(0)
+  const list = at.notes ?? []
+  const note = list[i]
+  return (
+    <div className="note-pop-body">
+      {list.length > 1 && (
+        <div className="note-pick">
+          {list.map((n, j) => (
+            <button key={n.id} className="chip action" aria-pressed={j === i} onClick={() => setI(j)}>{n.title || 'Untitled note'}</button>
+          ))}
+        </div>
+      )}
+      <NoteEditor key={note?.id ?? 'new'} note={note} anchors={at.draft} onDone={onClose} />
     </div>
   )
 }

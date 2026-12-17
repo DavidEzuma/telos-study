@@ -1,12 +1,12 @@
 // Guide section renderers, one per backend section id (docs/SPEC.md "Guide engine" table).
-import { CalendarDays, MapPin, User } from 'lucide-react'
+import { BookMarked, CalendarDays, FileText, MapPin, StickyNote, User } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { refKey, useStore } from '../store'
-import type { Ref, RefItem, SectionData } from '../types'
+import type { Note, Ref, RefItem, SectionData } from '../types'
 import { BarList, CanonBars } from '../ui/charts'
 import { Popover } from '../ui/Popover'
-import { defaultBible, navigateFrom, openGuide } from '../workspace'
+import { defaultBible, navigateFrom, openBook, openFactbook, openGuide, openTool } from '../workspace'
 
 export type SectionProps = { data: SectionData; panelId: string }
 
@@ -20,7 +20,7 @@ async function passageText(ref: Ref): Promise<string> {
   return c.verses.filter((v) => v.v >= lo && v.v <= hi).map((v) => v.text).join(' ')
 }
 
-function usePassageText(ref: Ref, given?: string, enabled = true) {
+export function usePassageText(ref: Ref, given?: string, enabled = true) {
   const [text, setText] = useState(given ?? '')
   useEffect(() => {
     if (given || !enabled) return
@@ -163,7 +163,7 @@ const WordRows = ({ data }: SectionProps) => (
   </div>
 )
 
-type Entity = { id: string; kind: 'person' | 'place' | 'event'; name: string; count: number; verseCount: number }
+type Entity = { id: string; kind: 'person' | 'place' | 'event'; name: string; slug?: string; count: number; verseCount: number }
 const KIND = { person: { icon: User, label: 'People' }, place: { icon: MapPin, label: 'Places' }, event: { icon: CalendarDays, label: 'Events' } }
 function Entities({ data }: SectionProps) {
   const [open, setOpen] = useState<{ el: HTMLElement; e: Entity } | null>(null)
@@ -192,7 +192,9 @@ function Entities({ data }: SectionProps) {
             <span className="eyebrow">{open.e.kind}</span>
             <strong>{open.e.name}</strong>
             <span className="muted small">Mentioned in {open.e.verseCount.toLocaleString()} verses · {open.e.count} here</span>
-            <span className="chip plain">Factbook arrives in Phase 3</span>
+            <button className="btn primary small-btn" onClick={() => { openFactbook(`${open.e.kind}:${open.e.slug ?? open.e.id}`); setOpen(null) }}>
+              <BookMarked size={14} strokeWidth={1.75} />Open in Factbook
+            </button>
           </div>
         )}
       </Popover>
@@ -293,6 +295,39 @@ const Verses = ({ data, panelId }: SectionProps) => (
   </div>
 )
 
+// ---- your library (user notes, imported PDFs) ---------------------------------------
+
+/** User notes on the key: title, a line of the body, anchors. Click opens the note in the Notes panel. */
+export const NoteRows = ({ data }: SectionProps) => (
+  <div className="g-notes">
+    {data.items.map((n: Note) => (
+      <button key={n.id} className="g-note" onClick={() => openTool('notes', { note: n.id })}>
+        <StickyNote size={14} strokeWidth={1.75} />
+        <span className="stack">
+          <strong>{n.title || 'Untitled note'}</strong>
+          {n.body && <span className="muted small clamp-1">{n.body}</span>}
+          <span className="small accent">{n.anchors.map((a) => a.display).join(' · ')}</span>
+        </span>
+      </button>
+    ))}
+  </div>
+)
+
+/** Imported PDF pages: title · page, excerpt (citation or name match). Click opens the page in the reader. */
+export const PageRows = ({ data }: SectionProps) => (
+  <div className="g-notes">
+    {data.items.map((p: { book: number; title: string; page: number; count?: number; excerpt?: string; snippet?: string }) => (
+      <button key={`${p.book}/${p.page}`} className="g-note" onClick={() => openBook(p.book, p.page)}>
+        <FileText size={14} strokeWidth={1.75} />
+        <span className="stack">
+          <strong>{p.title} <span className="muted">· p. {p.page}</span>{p.count ? <span className="muted small"> · {p.count}×</span> : null}</strong>
+          <span className="muted small clamp-2">{p.excerpt ?? p.snippet}</span>
+        </span>
+      </button>
+    ))}
+  </div>
+)
+
 export function MoreButton({ busy, onClick, inline }: { busy: boolean; onClick: () => void; inline?: boolean }) {
   return (
     <button className={inline ? 'link-btn more' : 'btn ghost more-btn'} disabled={busy} onClick={onClick}>
@@ -313,4 +348,6 @@ export const RENDERERS: Record<string, (p: SectionProps) => ReactNode> = {
   forms: Forms,
   related: WordRows,
   verses: Verses,
+  notes: NoteRows,
+  library: PageRows,
 }

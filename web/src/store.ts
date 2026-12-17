@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api/client'
-import type { Bible, Book, LayoutMeta, Ref, Settings } from './types'
+import type { Bible, Book, HighlightStyle, LayoutMeta, Notebook, Ref, Settings } from './types'
 
 export type Flyout = 'bibles' | 'layouts' | 'guides' | 'settings' | null
 
@@ -14,6 +14,12 @@ type State = {
   flyout: Flyout
   go: { open: boolean; panelId?: string }
   activeKind: string | null
+  styles: HighlightStyle[]
+  notebooks: Notebook[]
+  /** bumped after any highlight/note change so every Bible panel repaints its chapter */
+  marks: number
+  /** the word the Info panel follows (hovered/selected in a Bible panel) */
+  infoWord: { bible: string; ref: Ref; pos: number } | null
 }
 
 export const useStore = create<State>(() => ({
@@ -25,9 +31,25 @@ export const useStore = create<State>(() => ({
   flyout: null,
   go: { open: false },
   activeKind: null,
+  styles: [],
+  notebooks: [],
+  marks: 0,
+  infoWord: null,
 }))
 export const get = useStore.getState
 export const set = useStore.setState
+
+export const bumpMarks = () => set((s) => ({ marks: s.marks + 1 }))
+export const loadStyles = () => api.styles().then((styles) => set({ styles })).catch(() => {})
+export const loadNotebooks = () => api.notebooks().then((notebooks) => set({ notebooks })).catch(() => {})
+/** Most recently used styles first, padded with the palette order; [0] is what H applies. */
+export function recentStyles(n = 6): HighlightStyle[] {
+  const { styles, settings } = get()
+  const ids = [...(settings.recentStyles ?? []), ...styles.map((s) => s.id)]
+  return [...new Set(ids)].map((id) => styles.find((s) => s.id === id)).filter((s): s is HighlightStyle => !!s).slice(0, n)
+}
+export const touchStyle = (id: number) =>
+  setSettings({ recentStyles: [id, ...(get().settings.recentStyles ?? []).filter((x) => x !== id)].slice(0, 12) })
 
 // Settings: applied locally at once, PUT (merge) to the backend shortly after.
 let pending: Partial<Settings> = {}

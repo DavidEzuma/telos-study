@@ -2,14 +2,22 @@
 import {
   DockviewReact, type DockviewApi, type DockviewTheme, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { BookOpen, Compass, Home, Languages, Maximize2, Minimize2, PanelTop, PictureInPicture2, Plus, Search, X } from 'lucide-react'
+import {
+  BookMarked, BookOpen, Compass, FileText, Home, Info, Languages, Library, ListOrdered, Maximize2, Minimize2, PanelTop, PictureInPicture2, Plus,
+  Search, StickyNote, X,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { linkable } from '../linking'
 import { BiblePanel } from '../panels/BiblePanel'
+import { FactbookPanel } from '../panels/FactbookPanel'
 import { GuidePanel } from '../panels/GuidePanel'
 import { HomePanel } from '../panels/HomePanel'
 import { usePanelParams, usePanelTitle } from '../panels/hooks'
+import { InfoPanel } from '../panels/InfoPanel'
+import { BookPanel, LibraryPanel } from '../panels/LibraryPanel'
 import { NewTabPanel } from '../panels/NewTabPanel'
+import { NotesPanel, PassageListPanel } from '../panels/NotesPanel'
+import { SearchPanel } from '../panels/SearchPanel'
 import { openGo } from '../store'
 import type { PanelParams } from '../types'
 import { GlideIndicator } from '../ui/GlideIndicator'
@@ -18,7 +26,10 @@ import { newTab, openBible } from '../workspace'
 
 // All colours come from our tokens (styles/dock.css); nothing of dockview's stock themes is used.
 const theme: DockviewTheme = { name: 'telos', className: 'dockview-theme-telos', gap: 6, dndOverlayMounting: 'absolute', dndPanelOverlay: 'group' }
-const ICONS = { bible: BookOpen, home: Home, newtab: PanelTop, passageGuide: Compass, wordStudy: Languages } as Record<string, typeof Home>
+const ICONS = {
+  bible: BookOpen, home: Home, newtab: PanelTop, passageGuide: Compass, wordStudy: Languages,
+  factbook: BookMarked, search: Search, notes: StickyNote, library: Library, book: FileText, info: Info, passageList: ListOrdered,
+} as Record<string, typeof Home>
 
 function PanelTab({ api, params }: IDockviewPanelHeaderProps<PanelParams>) {
   const p = usePanelParams(api, params)
@@ -102,7 +113,10 @@ function Watermark() {
   )
 }
 
-const components = { bible: BiblePanel, home: HomePanel, newtab: NewTabPanel, passageGuide: GuidePanel, wordStudy: GuidePanel }
+const components = {
+  bible: BiblePanel, home: HomePanel, newtab: NewTabPanel, passageGuide: GuidePanel, wordStudy: GuidePanel,
+  factbook: FactbookPanel, search: SearchPanel, notes: NotesPanel, library: LibraryPanel, book: BookPanel, info: InfoPanel, passageList: PassageListPanel,
+}
 
 export function Dock({ onReady }: { onReady: (api: DockviewApi) => void }) {
   return (

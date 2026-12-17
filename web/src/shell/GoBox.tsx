@@ -1,16 +1,16 @@
 // Go box (Ctrl+K / Alt+D): references, `open <bible> <ref>`, layout names. Suggestions come from /api/suggest.
-import { BookOpen, Command, CornerDownLeft, LayoutGrid, Library } from 'lucide-react'
+import { BookOpen, Command, CornerDownLeft, Languages, LayoutGrid, Library } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { closeGo, openGo, useReducedMotion, useStore } from '../store'
 import type { Suggestion } from '../types'
 import { ExpandingSearch, Handoff, SkeletonLines } from '../ui/effects'
-import { getDock, GUIDE_COMMAND, loadLayout, runCommand, runSuggestion } from '../workspace'
+import { getDock, GUIDE_COMMAND, isToolCommand, loadLayout, runCommand, runSuggestion } from '../workspace'
 
-const EXAMPLES = ['John 3:16', 'Rom 8', 'open KJV Gen 1', 'guide Ps 23', 'word G26']
-const GROUPS = { reference: 'Passages', bible: 'Bibles', layout: 'Layouts', command: 'Commands' }
-const ICONS = { reference: BookOpen, bible: Library, layout: LayoutGrid, command: Command }
+const EXAMPLES = ['John 3:16', 'Rom 8', 'open KJV Gen 1', 'guide Ps 23', 'word G26', 'search grace', 'fb Paul', 'notes']
+const GROUPS = { reference: 'Passages', bible: 'Bibles', layout: 'Layouts', command: 'Commands', word: 'Word Study' }
+const ICONS = { reference: BookOpen, bible: Library, layout: LayoutGrid, command: Command, word: Languages }
 
 // "Remembers last choice per query": the remembered suggestion is pre-selected next time.
 const MEMORY = 'telos-go-memory'
@@ -71,7 +71,7 @@ export function GoBox() {
   }
   const submit = async () => {
     // guide commands are ours, not the suggester's (it would read `word G26` as Genesis 26)
-    if (GUIDE_COMMAND.test(q.trim())) return done(await runCommand(q, panelId).catch(() => false))
+    if (GUIDE_COMMAND.test(q.trim()) || isToolCommand(q)) return done(await runCommand(q, panelId).catch(() => false))
     const s = !loading && items[index]
     if (s) return choose(s)
     done(await runCommand(q, panelId).catch(() => false))

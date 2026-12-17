@@ -1,13 +1,15 @@
 """`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite."""
 import io
+import json
 import os
 import sqlite3
 import sys
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
-from telos.importers import bsb, ebible, stepbible
+from telos.importers import bsb, ebible, helloao, openbible, parallels, stepbible, theographic
 from telos.paths import DOWNLOADS, LIBRARY_DB
 
 SCHEMA = """
@@ -18,6 +20,23 @@ CREATE TABLE tokens(bible TEXT, book INTEGER, chapter INTEGER, verse INTEGER, po
                     surface TEXT, lemma TEXT, strongs TEXT, morph TEXT, gloss TEXT,
                     PRIMARY KEY(bible, book, chapter, verse, pos)) WITHOUT ROWID;
 CREATE TABLE lexicon(strongs TEXT PRIMARY KEY, lemma TEXT, translit TEXT, gloss TEXT, definition TEXT);
+CREATE INDEX tokens_strongs ON tokens(strongs);
+CREATE TABLE resources(id TEXT PRIMARY KEY, name TEXT, kind TEXT, license TEXT, attribution TEXT);
+CREATE TABLE commentary(resource TEXT, book INTEGER, chapter INTEGER, verse_start INTEGER, verse_end INTEGER, text TEXT);
+CREATE INDEX commentary_ref ON commentary(book, chapter, verse_start);
+CREATE TABLE xrefs(book INTEGER, chapter INTEGER, verse INTEGER, to_book INTEGER, to_chapter INTEGER, to_verse INTEGER,
+                   to_end_chapter INTEGER, to_end_verse INTEGER, votes INTEGER);
+CREATE INDEX xrefs_from ON xrefs(book, chapter, verse);
+CREATE TABLE parallels(set_id INTEGER, resource TEXT, label TEXT, book INTEGER, chapter INTEGER, verse INTEGER,
+                       end_chapter INTEGER, end_verse INTEGER);
+CREATE INDEX parallels_ref ON parallels(book, chapter);
+CREATE TABLE entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT);
+CREATE TABLE entity_verses(entity TEXT, book INTEGER, chapter INTEGER, verse INTEGER,
+                           PRIMARY KEY(book, chapter, verse, entity)) WITHOUT ROWID;
+CREATE INDEX entity_verses_entity ON entity_verses(entity);
+CREATE TABLE bsb_words(book INTEGER, chapter INTEGER, verse INTEGER, pos INTEGER, strongs TEXT, english TEXT,
+                       PRIMARY KEY(book, chapter, verse, pos)) WITHOUT ROWID;
+CREATE INDEX bsb_words_strongs ON bsb_words(strongs);
 """
 PD = "Public domain"
 STEP = "CC BY 4.0, STEPBible.org (Tyndale House Cambridge)"
@@ -33,6 +52,30 @@ def fetch(url, name=None):
             path.with_suffix(".part").write_bytes(r.read())
         os.replace(path.with_suffix(".part"), path)
     return path
+
+
+def fetch_helloao(cid):
+    """All chapters of one bible.helloao.org commentary, cached as one JSON file: [[usfm, chapter json], ...]."""
+    path = DOWNLOADS / f"helloao-{cid}.json"
+    if not path.exists():
+        def get(u):
+            req = urllib.request.Request(helloao.API + u, headers={"User-Agent": "telos-study-importer"})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                if e.code == 404:  # commentaries skip some chapters
+                    return None
+                raise
+
+        urls = [f"{cid}/{b['id']}/{c}.json" for b in get(f"{cid}/books.json")["books"]
+                for c in range(b["firstChapterNumber"], b["lastChapterNumber"] + 1)]
+        print(f"  downloading {len(urls)} chapters of {cid}", flush=True)
+        with ThreadPoolExecutor(8) as pool:
+            chapters = [[u.split("/")[1], d["chapter"]] for u, d in zip(urls, pool.map(get, urls)) if d]
+        path.with_suffix(".part").write_text(json.dumps(chapters, ensure_ascii=False), encoding="utf-8")
+        os.replace(path.with_suffix(".part"), path)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def read_lines(path, member=None):
@@ -80,6 +123,41 @@ def build(db):
     print("lexicon", flush=True)
     db.executemany("INSERT OR IGNORE INTO lexicon VALUES (?,?,?,?,?)",
                    stepbible.parse_lexicon(step_lines(stepbible.LEXICONS)))
+    build_phase2(db)
+
+
+def build_phase2(db):
+    res = lambda *r: db.execute("INSERT INTO resources VALUES (?,?,?,?,?)", r)
+    print("BSB interlinear tables", flush=True)
+    res("bsb-tables", "BSB interlinear tables", "interlinear", PD, "Berean Standard Bible tables, bereanbible.com")
+    db.executemany("INSERT OR REPLACE INTO bsb_words VALUES (?,?,?,?,?,?)",
+                   bsb.parse_tables(read_lines(fetch(bsb.TABLES_URL))))
+    print("cross references", flush=True)
+    res("openbible-xrefs", "OpenBible.info Cross References", "crossrefs", "CC BY",
+        "Cross references from OpenBible.info (www.openbible.info), CC BY")
+    db.executemany("INSERT INTO xrefs VALUES (?,?,?,?,?,?,?,?,?)",
+                   openbible.parse(read_lines(fetch(openbible.URL), openbible.MEMBER)))
+    print("parallel passages", flush=True)
+    res("eusebius", "Eusebian Canon Tables", "parallels", PD,
+        "Eusebian canon tables with NRSV references, Kevin P. Edgecomb, tertullian.org (public domain)")
+    res("curated-ot", "Old Testament Parallels", "parallels", PD, "Curated by Telos Study")
+    sets = [("eusebius", *s) for s in parallels.parse_eusebius(
+        fetch(parallels.EUSEBIUS_URL, "eusebian-canons.htm").read_text(encoding="latin-1"))]
+    sets += [("curated-ot", *s) for s in parallels.parse_curated()]
+    db.executemany("INSERT INTO parallels VALUES (?,?,?,?,?,?,?,?)",
+                   ((i, r, label, *p) for i, (r, label, ps) in enumerate(sets, 1) for p in ps))
+    print("Theographic people/places/events", flush=True)
+    res("theographic", "Theographic Bible Metadata", "entities", "CC BY-SA 4.0",
+        "Theographic Bible Metadata, Robert Rouse (github.com/robertrouse/theographic-bible-metadata), CC BY-SA 4.0")
+    data = [json.loads(fetch(theographic.BASE + f + ".json", f"theographic-{f}.json").read_text(encoding="utf-8"))
+            for f in theographic.FILES]
+    entities, links = theographic.parse(*data)
+    db.executemany("INSERT INTO entities VALUES (?,?,?,?,?,?)", entities)
+    db.executemany("INSERT OR IGNORE INTO entity_verses VALUES (?,?,?,?)", links)
+    for cid, (name, _, lic, attribution) in helloao.COMMENTARIES.items():
+        print(name, flush=True)
+        res(cid, name, "commentary", lic, attribution)
+        db.executemany(f"INSERT INTO commentary VALUES ('{cid}',?,?,?,?,?)", helloao.parse(cid, fetch_helloao(cid)))
 
 
 def main():
@@ -93,7 +171,8 @@ def main():
         for bid, n in db.execute("SELECT bible, count(*) FROM verses GROUP BY bible"):
             t = db.execute("SELECT count(*) FROM tokens WHERE bible=?", (bid,)).fetchone()[0]
             print(f"  {bid}: {n} verses, {t} tokens")
-        print(f"  lexicon: {db.execute('SELECT count(*) FROM lexicon').fetchone()[0]} entries")
+        for t in ("lexicon", "bsb_words", "xrefs", "parallels", "entities", "entity_verses", "commentary"):
+            print(f"  {t}: {db.execute(f'SELECT count(*) FROM {t}').fetchone()[0]} rows")
     finally:
         db.close()
     os.replace(tmp, LIBRARY_DB)

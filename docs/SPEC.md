@@ -37,8 +37,11 @@ telos/
   books.py              # canonical 66-book table: num, osis, name, abbreviations, chapter counts, verse counts
   refs.py               # reference parser/formatter
   library.py            # read queries on library.sqlite
+  guides.py             # guide engine: section registry, paging rule, Passage Guide + Word Study sections
+  morph.py              # TAHOT/TAGNT morphology code -> readable label
   userdata.py           # layouts, snapshots, settings in user.sqlite
-  importers/            # download + build library.sqlite (ebible.py, bsb.py, stepbible.py, __init__.py:main)
+  importers/            # download + build library.sqlite (ebible, bsb, stepbible, openbible, helloao,
+                        #   theographic, parallels; __init__.py:main)
 tests/                  # pytest
 web/                    # Vite React app; `npm run build` -> web/dist served by backend at /
 docs/SPEC.md
@@ -52,7 +55,14 @@ Data never lives in the repo. `library.sqlite` (read-only content) and `user.sql
 - **KJV**, **WEB** — eBible.org (public domain).
 - **TAHOT / TAGNT** — STEPBible-Data (CC BY 4.0): Hebrew/Greek words with Strong's (extended), morphology, gloss.
 - **TBESH / TBESG** — STEPBible brief lexicons (CC BY 4.0).
-- Later phases: OpenBible.info cross-references (CC BY), Theographic Bible Metadata (people/places/events), public-domain commentaries (e.g. Matthew Henry).
+- **BSB interlinear tables** — bereanbible.com `bsb_tables.tsv`, public domain: Strong's number + English rendering per original word.
+- **Cross references** — OpenBible.info `cross-references.zip` (CC BY), ~345k pairs with votes.
+- **Commentaries** — Free Use Bible API (bible.helloao.org, one JSON per chapter): Matthew Henry, Jamieson-Fausset-Brown, John Gill (public domain); Tyndale Open Study Notes (CC BY-SA 4.0, Tyndale House Publishers).
+- **Theographic Bible Metadata** — github.com/robertrouse/theographic-bible-metadata (CC BY-SA 4.0): people, places, events with verse links.
+- **Parallel passages** — Eusebian canon tables I–IX with NRSV refs (public domain transcription, Kevin P. Edgecomb, tertullian.org); plus a small curated OT table in `importers/parallels.py` (Samuel/Kings ↔ Chronicles, Psalms doublets, 2 Kgs ↔ Isa/Jer, Decalogue, Isa 2 ↔ Mic 4) because no clean open OT dataset was found.
+
+Every Phase 2 dataset has a row in `resources` (licence + attribution for About). Downloads are cached in `<data>/downloads`
+(commentaries as one `helloao-<id>.json` per commentary).
 
 ### library.sqlite schema (Phase 1)
 
@@ -64,6 +74,14 @@ tokens(bible TEXT, book INTEGER, chapter INTEGER, verse INTEGER, pos INTEGER,
        surface TEXT, lemma TEXT, strongs TEXT, morph TEXT, gloss TEXT,
        PRIMARY KEY(bible, book, chapter, verse, pos))
 lexicon(strongs TEXT PRIMARY KEY, lemma TEXT, translit TEXT, gloss TEXT, definition TEXT)
+-- Phase 2 (+ index tokens(strongs))
+resources(id TEXT PRIMARY KEY, name TEXT, kind TEXT, license TEXT, attribution TEXT)  -- kind: commentary|crossrefs|parallels|entities|interlinear
+commentary(resource, book, chapter, verse_start, verse_end, text)        -- verse 0..0 = chapter introduction
+xrefs(book, chapter, verse, to_book, to_chapter, to_verse, to_end_chapter, to_end_verse, votes)
+parallels(set_id, resource, label, book, chapter, verse, end_chapter, end_verse)  -- one row per passage of a set
+entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT)  -- person|place|event; data = Theographic fields JSON (link fields hold entity ids) for the Phase 3 Factbook
+entity_verses(entity, book, chapter, verse)
+bsb_words(book, chapter, verse, pos, strongs, english)                  -- strongs = base number (H0430, G0026)
 ```
 Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-specific differences (e.g. Hebrew Psalm titles, Malachi 4) are mapped in the importer and noted in comments.
 
@@ -78,6 +96,9 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `GET /api/suggest?q=...` | `[{kind: "reference"\|"bible"\|"layout"\|"command", label, detail, action}]` — references first, then bibles/layouts/commands; max 12 |
 | `GET /api/chapter?bible=BSB&book=43&chapter=3` | `{bible, book, chapter, title: "John 3", verses: [{v, text, tokens?: [{surface, lemma, strongs, morph, gloss}]}], prev: {book, chapter}\|null, next: ...}` |
 | `GET /api/lexicon/{strongs}` | `{strongs, lemma, translit, gloss, definition}` |
+| `GET /api/guide/{guide}?key=...` | `{guide, key, title, sections: [{id, title, limit}]}` — ordered sections whose data is present. `guide`: `passage` (key = reference, e.g. `John 3:16-18`) or `word` (key = Strong's, `G26`, `H157`, `H2617A`). Bad key → 400, unknown guide → 404 |
+| `GET /api/guide/{guide}/section/{id}?key=...&offset=0&limit=` | `{id, title, offset, limit, items, total, more, ...extra}` (see Guide engine). Unknown section → 404 |
+| `GET /api/xrefs?ref=...&offset=0&limit=5` | `{items: [{ref, display, votes, text}], total, more}` — all cross references of a ref (targets merged across its verses, votes summed); backs "More" inside a Cross References group |
 | `GET /api/layouts` | `[{name, builtin, pinned, updated}]` |
 | `GET /api/layouts/{name}` | `{name, workspace: <dockview JSON>, linkSets: {A: Ref\|null, B: ..., C: ...}}` |
 | `PUT /api/layouts/{name}` | body same shape; upsert |
@@ -87,6 +108,34 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `GET /api/settings` / `PUT /api/settings` | `{theme: "system"\|"light"\|"dark", railWide: bool, reducedMotion: "system"\|"on"\|"off", ...}` (free-form JSON object, merged on PUT) |
 
 `Ref = {book, chapter, verse?, endChapter?, endVerse?}` (book is 1–66).
+
+## Guide engine (`telos/guides.py`, Phase 2)
+
+Sections are registered with `@section(id, title, kind, needs, limit)`; a guide is an ordered list of section ids.
+`run(db, key, offset, limit) -> {items, total, more, ...}`. A section with nothing for the key returns `items: []`
+(frontend hides it); a section whose tables (`needs`) are missing is left out of the descriptor list.
+No cross-key cache: the frontend asks per section, only when it is expanded.
+
+**Paging rule** (observed Logos idiom): read `limit + 2` items; if only one would be left over, return it inline
+(`more: false`) instead of a More link. Next page = `offset + items.length`.
+
+| Guide | Section `id` | Default limit | Items / extras | Data |
+|---|---|---|---|---|
+| passage | `commentaries` | 10 resources | `{resource, name, entries: [{ref, display, intro, text}]}` — entries overlapping the key, resource order | `commentary` |
+| passage | `crossrefs` | 10 source verses | `{ref, display, items: [{ref, display, votes, text}], total, more}` — per source verse the top 5 targets by votes (then canonical); targets inside the key dropped; More → `/api/xrefs?ref=<verse>&offset=5` | `xrefs` |
+| passage | `parallels` | 10 sets | `{label, resource, passages: [{ref, display, inKey}]}` | `parallels` |
+| passage | `keywords` | 10 | `{strongs, lemma, translit, gloss, count, bibleCount}` — TAHOT/TAGNT lemmas in the passage, verbs/nouns/adjectives/adverbs only, lemmas occurring > 30× in the passage hidden; by count in passage, then first appearance | `tokens`, `lexicon` |
+| passage | `entities` | 10 | `{id, kind: person\|place\|event, name, slug, count, verseCount}` — by verses in the passage | `entities` |
+| passage | `notes`, `library` | 10 | always empty until Phase 3 | — |
+| word | `definition` | 6 (first + 5) | lexicon rows for the key (a bare number returns all its disambiguations) + `excerpt` (plain text, 1000 chars) | `lexicon` |
+| word | `translation` | 11 | `{rendering, count}`; extras `occurrences`, `chart` (top 11 + "other") — BSB renderings of the base Strong's, normalised (supplied `[words]`, leading articles/prepositions/possessives dropped; no stemming) | `bsb_words` |
+| word | `books` | 66 | `{book, name, count}` canonical order; extra `occurrences` | `tokens` |
+| word | `forms` | 10 | `{morph, label, count}` — Hebrew prefixes/suffixes folded into the main word's code; labels from `morph.py` | `tokens` |
+| word | `related` | 10 | `{strongs, lemma, translit, gloss, relation: variant\|cited}` — other senses of the same number + Strong's cited in the definition (TBESH/TBESG have no root data) | `lexicon` |
+| word | `verses` | 10 | `{ref, display, surface, text (BSB), english: [BSB renderings]}` canonical order | `tokens`, `bsb_words` |
+
+Word keys: `G26` == `G0026` and covers `G0026*` variants; `H2617A` is exact. BSB tables do not disambiguate, so
+`translation` always uses the base number.
 
 Backend details (Phase 1, additive):
 - Suggest `action` shapes: `{type: "goto", ref}` (reference), `{type: "open", bible, ref}` (`open <bible> <ref>` command), `{type: "complete", text}` (partial `open …` → put `text` in the Go box), `{type: "open", bible}` (bible, no ref), `{type: "layout", name}`.

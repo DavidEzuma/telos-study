@@ -91,6 +91,30 @@ def _validate(ref):
             raise RefError("Range end before start")
 
 
+def span(ref):
+    """(book, chapter, verse, endChapter, endVerse) with whole chapters filled in; chapters start at verse 0
+    so Psalm titles and chapter introductions are included."""
+    bk = book(ref["book"])
+    ch, v = ref["chapter"], ref.get("verse")
+    ech = ref.get("endChapter", ch)
+    if v is None:
+        return bk.num, ch, 0, ech, bk.verses[ech - 1]
+    return bk.num, ch, v, ech, ref.get("endVerse") or (bk.verses[ech - 1] if "endChapter" in ref else v)
+
+
+def make_ref(b, c, v=0, ec=None, ev=None):
+    """Inverse of span(): Ref dict from columns; verse 0 through the last verse = whole chapter(s)."""
+    ec = ec or c
+    if not v and (ev is None or ev >= book(b).verses[ec - 1]):
+        return {"book": b, "chapter": c, **({"endChapter": ec} if ec != c else {})}
+    ref = {"book": b, "chapter": c, "verse": v or 1}
+    if ec != c:
+        ref.update(endChapter=ec, endVerse=ev)
+    elif ev and ev != ref["verse"]:
+        ref["endVerse"] = ev
+    return ref
+
+
 def format_ref(ref):
     bk = book(ref["book"])
     ch, v = ref["chapter"], ref.get("verse")

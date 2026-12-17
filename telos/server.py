@@ -5,10 +5,10 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from telos import library, userdata
+from telos import guides, library, userdata
 from telos.books import BOOKS
 from telos.refs import RefError, book_matches, format_ref, parse_ref
 
@@ -80,6 +80,27 @@ def create_app(library_db, user_db, token, static_dir=None):
     @app.get("/api/lexicon/{strongs}")
     def lexicon(db: Lib, strongs: str):
         return found(library.lexicon(db, strongs))
+
+    def guide_call(fn, *args):
+        try:
+            return fn(*args)
+        except KeyError:
+            raise HTTPException(404, "Unknown guide or section")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/guide/{guide}")
+    def guide(db: Lib, guide: str, key: str):
+        return guide_call(guides.describe, db, guide, key)
+
+    @app.get("/api/guide/{guide}/section/{sid}")
+    def guide_section(db: Lib, guide: str, sid: str, key: str,
+                      offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=200)):
+        return guide_call(guides.run, db, guide, sid, key, offset, limit)
+
+    @app.get("/api/xrefs")
+    def xrefs(db: Lib, ref: str, offset: int = Query(0, ge=0), limit: int = Query(guides.XREF_INLINE, ge=1, le=200)):
+        return guide_call(lambda: guides.xrefs(db, guides.parse_key("passage", ref)["ref"], offset, limit))
 
     @app.get("/api/layouts")
     def layouts(db: Usr):

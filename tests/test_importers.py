@@ -1,6 +1,8 @@
 import sqlite3
 
-from telos.importers import SCHEMA, add_token_bible, bsb, ebible, stepbible
+from telos.importers import SCHEMA, add_token_bible, bsb, ebible, helloao, openbible, parallels, stepbible, theographic
+from telos.morph import label
+from telos.refs import format_ref, make_ref, parse_ref, span
 
 
 def test_bsb():
@@ -96,3 +98,80 @@ def test_token_bible_builds_text_and_positions():
     assert db.execute("SELECT text FROM verses WHERE book=40 AND chapter=1 AND verse=1").fetchone()[0] == \
         "Βίβλος Δαυὶδ"
     assert [r[0] for r in db.execute("SELECT pos FROM tokens WHERE book=40 AND verse=1")] == [1, 2]
+
+
+def test_span_make_ref_roundtrip():
+    for text, sp in (("John 3", (43, 3, 0, 3, 36)), ("John 3:16", (43, 3, 16, 3, 16)), ("Gen 1-2", (1, 1, 0, 2, 25)),
+                     ("John 3:16-4:2", (43, 3, 16, 4, 2)), ("Rom 8:28-30", (45, 8, 28, 8, 30))):
+        ref = parse_ref(text)
+        assert span(ref) == sp and make_ref(*sp) == ref, text
+    assert format_ref(make_ref(19, 23, 0, 23, 0)) == "Psalm 23:1"  # verse 0 alone (a title) shows as verse 1
+
+
+def test_openbible():
+    lines = ["From Verse\tTo Verse\tVotes\t#www.openbible.info CC-BY 2026-12-14",
+             "Gen.1.1\tJohn.1.1-John.1.3\t390", "Gen.1.1\tPs.90.2\t-3", "Jude.1.25\tRom.16.27-1Cor.1.2\t4"]
+    assert list(openbible.parse(lines)) == [(1, 1, 1, 43, 1, 1, 1, 3, 390), (1, 1, 1, 19, 90, 2, 90, 2, -3),
+                                            (65, 1, 25, 45, 16, 27, 16, 27, 4)]  # cross-book range cut
+
+
+def test_helloao():
+    ch = {"number": 3, "introduction": "Intro", "content": [
+        {"type": "verse", "number": 1, "content": ["Nicodemus"]}, {"type": "heading", "content": ["x"]},
+        {"type": "verse", "number": 22, "content": ["Baptist"]}]}
+    assert list(helloao.parse("matthew-henry", [("JHN", ch)])) == [
+        (43, 3, 0, 0, "Intro"), (43, 3, 1, 21, "Nicodemus"), (43, 3, 22, 36, "Baptist")]
+    notes = {"number": 3, "content": [{"type": "verse", "number": 16, "content": ["3:16-18 God loved"]},
+                                      {"type": "verse", "number": 20, "content": ["3:20 light"]}]}
+    assert [r[2:4] for r in helloao.parse("tyndale", [("JHN", notes)])] == [(16, 18), (20, 20)]
+
+
+def test_theographic():
+    verses = [{"id": "v1", "fields": {"osisRef": "John.3.1"}}, {"id": "v2", "fields": {"osisRef": "John.3.4"}}]
+    people = [{"id": "p1", "fields": {"displayTitle": "Nicodemus", "slug": "nicodemus_2204", "verses": ["v2", "v1"],
+                                      "people (from verses)": ["x"], "gender": "Male"}}]
+    events = [{"id": "e1", "fields": {"title": "Born again", "verses": ["v1"]}}]
+    ents, links = theographic.parse(people, [], events, verses)
+    assert ents == [("p1", "person", "Nicodemus", "nicodemus_2204", 2, '{"displayTitle": "Nicodemus", '
+                     '"slug": "nicodemus_2204", "gender": "Male"}'), ("e1", "event", "Born again", None, 1, '{"title": "Born again"}')]
+    assert links == [("p1", 43, 3, 1), ("p1", 43, 3, 4), ("e1", 43, 3, 1)]
+
+
+EUSEBIUS = """<P align="center">CANON I: The Four Gospels</P></B><TABLE><TR>
+<TD><B>Mt</B></TD><TD>Mk</TD><TD>Lk</TD><TD>Jn</TD><TD>&nbsp;</TD><TD>Mt</TD><TD>Mk</TD><TD>Lk</TD><TD>Jn</TD></TR>
+<TR><TD>8</TD><TD>2</TD><TD>7</TD><TD>10</TD><TD>&nbsp;</TD><TD></TD><TD></TD><TD></TD><TD></TD></TR></TABLE>
+<P>CANON X: In Matthew Only</P><TABLE><TR><TD>Mt</TD></TR><TR><TD>2</TD></TR></TABLE>
+<p><b>Note: Eusebian Sections with NRSV References</b></p>
+<td><p>MATTHEW (355)</b></p></td><td><p>8.1&nbsp;&nbsp;&nbsp;&nbsp;3.3</p></td>
+<td><p>MARK (233+)</b></p></td><td><p>2.1&nbsp;&nbsp;1.3</p></td>
+<td><p>LUKE (342)</b></p></td><td><p>7.1&nbsp;&nbsp;3.3B-6</p></td>
+<td><p>JOHN (232)</b></p></td><td><p>10.1&nbsp;&nbsp;1.22-2.1A</p></td>"""
+
+
+def test_parallels():
+    assert list(parallels.parse_eusebius(EUSEBIUS)) == [
+        ("Eusebian Canon I", [(40, 3, 3, 3, 3), (41, 1, 3, 1, 3), (42, 3, 3, 3, 6), (43, 1, 22, 2, 1)])]
+    cur = list(parallels.parse_curated("Psalms|Ps 14|Ps 53:1-3"))
+    assert cur == [("Psalms", [(19, 14, 0, 14, 7), (19, 53, 1, 53, 3)])]
+    assert len(list(parallels.parse_curated())) == len(parallels.CURATED.splitlines())  # every curated ref parses
+
+
+def test_bsb_tables():
+    head = "Heb Sort\tGreek Sort\tBSB Sort\tVerse\tLanguage\t" + "\t".join(f"c{i}" for i in range(5, 23))
+    row = lambda bsb, heb, grk, ref, eng: "\t".join(["1", "0", bsb, "1", "x", *[""] * 5, heb, grk, ref, *[""] * 5, eng, "", "", "", ""])
+    lines = [head, row("1", "7225", "", "Genesis 1:1", " In the beginning "), row("2", "430", "", "", " God "),
+             row("3", "853", "", "", " - "), row("4", "", "", "", ""), row("5", "", "26", "1 John 4:8", " love ")]
+    assert list(bsb.parse_tables(lines)) == [(1, 1, 1, 1, "H7225", "In the beginning"), (1, 1, 1, 2, "H0430", "God"),
+                                             (62, 4, 8, 5, "G0026", "love")]
+
+
+def test_morph_labels():
+    assert label("HC/Vqw3ms", True) == "Verb Qal sequential imperfect 3rd masculine singular"
+    assert label("HTd/Ncfsa", True) == "Noun common feminine singular absolute"
+    assert label("HVqaa", True) == "Verb Qal infinitive absolute"
+    assert label("AVqp3ms", True).startswith("Verb Peal perfect")
+    assert label("V-PAP-NSM", False) == "Verb Present Active Participle nominative singular masculine"
+    assert label("V-2AMS-3S", False) == "Verb 2nd Aorist Middle Subjunctive 3rd person singular"
+    assert label("N-NSM-T", False) == "Noun nominative singular masculine title"
+    assert label("P-1GS", False) == "Personal pronoun 1st person genitive singular"
+    assert label("PRT-N", False) == "Particle negative" and label("ADV", False) == "Adverb"

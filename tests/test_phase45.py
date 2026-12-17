@@ -139,7 +139,7 @@ def test_plan_toggles_interleaved(dbs, paths, monkeypatch):
 
 def test_plan_routes(client):
     assert [t["id"] for t in client.get("/api/plans/templates").json()] == [
-        "bible-year", "nt-90", "psalms-proverbs", "mcheyne", "custom"]
+        "bible-year", "nt-90", "psalms-proverbs", "mcheyne", "chronological", "custom"]
     p = client.post("/api/plans", json={"template": "mcheyne", "bible": "KJV"}).json()
     assert p["total"] == 365 and p["start"] == date.today().isoformat() and p["group"] == "today"
     assert client.get("/api/plans").json()["today"][0]["id"] == p["id"]
@@ -448,3 +448,24 @@ def test_chat_refusal_fallback_and_errors(client, fake, monkeypatch):
     assert client.post("/api/assistant/chat", json={"messages": [{"role": "assistant", "content": "x"}]}).status_code == 400
     assert client.post("/api/assistant/chat", json={"conversationId": 999,
                                                     "messages": [{"role": "user", "content": "x"}]}).status_code == 404
+
+
+def test_chronological_plan_orders_books_by_event_dates():
+    ldb = sqlite3.connect(":memory:")
+    ldb.executescript(SCHEMA)
+    ev = lambda i, key, book, n: [ldb.execute("INSERT INTO entity_verses VALUES (?,?,?,?)", (f"e{i}", book, 1, v))
+                                  for v in range(1, n + 1)] + [ldb.execute(
+        "INSERT INTO entities VALUES (?, 'event', ?, ?, 0, ?)", (f"e{i}", f"E{i}", f"e{i}", json.dumps({"sortKey": key})))]
+    ev(1, -4000, 1, 25)   # Genesis: anchored early
+    ev(2, -2000, 18, 25)  # Job: patriarchal
+    ev(3, -1000, 10, 25)  # 2 Samuel
+    ev(4, 30, 40, 25)     # Matthew
+    ev(5, -3000, 58, 3)   # Hebrews: too few links to place itself, follows Philemon
+    chs = plans.chronological_chapters(ldb)
+    order = list(dict.fromkeys(b for b, _ in chs))
+    assert len(chs) == 1189 and order[:10] == [*range(1, 10), 18]  # undated Exodus-1 Samuel follow Genesis
+    assert order.index(19) == order.index(10) + 1  # Psalms beside 2 Samuel, not beside Job
+    assert order.index(58) == order.index(57) + 1 and order[-1] == 66
+    assert len(plans.sessions_for("chronological", ldb=ldb)) == 365
+    with pytest.raises(ValueError):
+        plans.sessions_for("chronological")

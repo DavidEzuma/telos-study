@@ -63,6 +63,9 @@ TEMPLATES = {
                         "each day; both books every month", "sessions": 31},
     "mcheyne": {"name": "M'Cheyne Calendar", "description": "Robert Murray M'Cheyne's four daily readings: the Old "
                 "Testament once, the New Testament and Psalms twice in a year", "sessions": 365},
+    "chronological": {"name": "Chronological (approximate)", "description": "The whole Bible in a year, books ordered by "
+                      "the dates of their events (Theographic Bible Metadata); books with few dated events follow the "
+                      "book before them, Psalms sits with David and Solomon's books with Solomon", "sessions": 365},
     "custom": {"name": "Custom plan", "description": "Any book range over the number of sessions you choose",
                "sessions": None},
 }
@@ -115,8 +118,31 @@ def _zip(*tracks):
     return [sum(day, []) for day in zip(*tracks)]
 
 
-def sessions_for(template, rng=None, count=None):
-    """Template -> [[Ref]] (one list per session). ValueError on an unknown template or bad custom range/count."""
+CHRONO_MIN_LINKS = 20  # a book needs this many dated event links to place itself
+CHRONO_WITH = {19: 10, 20: 11, 21: 11, 22: 11}  # Psalms with David (2 Samuel); Proverbs, Ecclesiastes, Song with Solomon
+
+
+def chronological_chapters(ldb):
+    """Every chapter, books ordered by the median sortKey of their Theographic events, chapters in canonical order.
+    A book with few dated events (letters, most poetry) follows the book before it in canonical order, except the
+    wisdom books in CHRONO_WITH, which sit with their traditional authors."""
+    found = {}
+    for b, k in ldb.execute("SELECT ev.book, json_extract(e.data, '$.sortKey') FROM entity_verses ev "
+                            "JOIN entities e ON e.id = ev.entity WHERE e.kind = 'event'"):
+        if k is not None:
+            found.setdefault(b, []).append(k)
+    key, last = {}, -1e9
+    for bk in BOOKS:
+        ks = sorted(found.get(bk.num, []))
+        key[bk.num] = last = ks[len(ks) // 2] if len(ks) >= CHRONO_MIN_LINKS else last
+    key.update({b: key[w] for b, w in CHRONO_WITH.items()})
+    # ties: a CHRONO_WITH book sorts right after its anchor book, others canonically
+    return sorted(_chapters(1, 66), key=lambda bc: (key[bc[0]], CHRONO_WITH.get(bc[0], bc[0]), bc[0], bc[1]))
+
+
+def sessions_for(template, rng=None, count=None, ldb=None):
+    """Template -> [[Ref]] (one list per session). ValueError on an unknown template or bad custom range/count.
+    The chronological template needs the library connection (ldb)."""
     if template == "bible-year":
         return split(_chapters(1, 66), 365)
     if template == "nt-90":
@@ -125,6 +151,10 @@ def sessions_for(template, rng=None, count=None):
         return _zip(split(_chapters(19, 19), 31), [[{"book": 20, "chapter": d}] for d in range(1, 32)])
     if template == "mcheyne":
         return _zip(*map(_track, MCHEYNE))
+    if template == "chronological":
+        if ldb is None:
+            raise ValueError("the chronological plan needs the library")
+        return split(chronological_chapters(ldb), 365)
     if template == "custom":
         if not isinstance(count, int) or not 1 <= count <= MAX_SESSIONS:
             raise ValueError(f"sessions must be 1-{MAX_SESSIONS}")
@@ -173,10 +203,10 @@ def _today(today=None):
     return today or date.today().isoformat()
 
 
-def create_plan(db, body, today=None):
+def create_plan(db, body, today=None, ldb=None):
     """body {template, name?, start? (ISO; default today; null = anytime), days? [0-6], bible?, range?, sessions?}."""
     t = body.get("template")
-    sess = sessions_for(t, body.get("range"), body.get("sessions"))
+    sess = sessions_for(t, body.get("range"), body.get("sessions"), ldb)
     days = sorted(set(body.get("days") or range(7)))
     if not all(isinstance(d, int) and 0 <= d <= 6 for d in days):
         raise ValueError("days: weekdays 0 (Monday) - 6")

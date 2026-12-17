@@ -250,8 +250,8 @@ def create_app(library_db, user_db, token, static_dir=None):
         return plans.list_plans(db)
 
     @app.post("/api/plans")
-    def create_plan(db: Usr, body: dict = Body(...)):
-        return guide_call(plans.create_plan, db, body)
+    def create_plan(db: Usr, ldb: Lib, body: dict = Body(...)):
+        return guide_call(plans.create_plan, db, body, None, ldb)
 
     @app.get("/api/plans/{pid}")
     def get_plan(db: Usr, pid: int):

@@ -207,6 +207,31 @@ def test_search_morph(client):
                                             {"book": 62, "name": "1 John", "count": 1}]
 
 
+TONOS, OXIA = "ἀγάπη", "ἀγάπη"  # typed vs STEPBible's code point for the same ά
+
+
+def test_greek_input_normalised(client, tmp_path):
+    # library as STEP ships it: lemmas with oxia
+    with sqlite3.connect(tmp_path / "library.sqlite") as db:
+        db.execute("UPDATE tokens SET lemma = ? WHERE strongs = 'G0026'", (OXIA,))
+        db.execute("UPDATE lexicon SET lemma = ? WHERE strongs = 'G0026'", (OXIA,))
+    lex = lambda q: [h["strongs"] for h in client.get("/api/lexicon/search", params={"q": q}).json()]
+    morph = lambda q: client.get("/api/search", params={"kind": "morph", "q": q}).json()["total"]
+    for q in (TONOS, OXIA, "αγαπη", "agape"):
+        assert lex(q)[:1] == ["G0026"], q
+    for q in (TONOS, OXIA, "αγαπη", f"lemma:{TONOS}"):
+        assert morph(q) == 1, q
+    assert morph("αγαπαω") == 3
+    words = [s for s in client.get("/api/suggest", params={"q": TONOS}).json() if s["kind"] == "word"]
+    assert words[0]["action"] == {"type": "wordstudy", "strongs": "G0026"}
+    # the importer stores lemmas in NFC
+    from telos.importers import normalize_lemmas
+    with sqlite3.connect(tmp_path / "library.sqlite") as db:
+        normalize_lemmas(db)
+        assert {r[0] for r in db.execute("SELECT lemma FROM tokens WHERE strongs = 'G0026' UNION "
+                                         "SELECT lemma FROM lexicon WHERE strongs = 'G0026'")} == {TONOS}
+
+
 def test_passage_lists(client):
     pl = client.post("/api/passage-lists", json={"name": "Love", "search": {"q": "love one another"}}).json()
     assert [i["display"] for i in pl["items"]] == ["John 13:34", "Romans 13:8", "1 John 4:7"]  # BSB+KJV deduped

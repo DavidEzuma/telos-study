@@ -21,6 +21,8 @@ const NAME: Record<GuideKind, string> = { passage: 'Passage Guide', word: 'Bible
 const CLOSED_BY_DEFAULT = new Set(['forms', 'related', 'notes', 'library'])
 
 type Word = { strongs: string; lemma: string; translit: string; gloss: string }
+/** Accent/breathing/case-insensitive form, so typed ἀγαπη, ἀγάπη (either acute) or agape all match. */
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 // suggestions only (not guide content): the key words of a passage, kept per passage for the session
 const wordCache = new Map<string, Promise<Word[]>>()
 function usePassageWords(ref: Ref | null) {
@@ -261,9 +263,9 @@ function KeyField({ kind, display, onSubmit }: { kind: GuideKind; display: strin
     if (q === null) return setItems([])
     const text = q.trim()
     if (kind === 'word') {
-      const t = text.toLowerCase()
+      const t = fold(text)
       const strongs = /^[GH]\d{1,4}[A-Z]?$/i.test(text) ? [{ label: text.toUpperCase(), detail: 'Strong’s number', loc: { word: { strongs: text.toUpperCase() } } }] : []
-      const fits = words.filter((w) => !t || text === display || [w.lemma, w.translit, w.gloss, w.strongs].some((x) => x?.toLowerCase().includes(t)))
+      const fits = words.filter((w) => !t || text === display || [w.lemma, w.translit, w.gloss, w.strongs].some((x) => x && fold(x).includes(t)))
       const opt = (w: { strongs: string; lemma: string; gloss: string }, extra = '') =>
         ({ label: w.lemma, script: w.strongs, detail: `${w.gloss} · ${w.strongs}${extra}`, loc: { word: { strongs: w.strongs, lemma: w.lemma } } })
       const local = fits.map((w) => opt(w))

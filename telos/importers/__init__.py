@@ -1,12 +1,14 @@
 """`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite.
 `telos-import --index` only (re)builds the search + English word indexes of an existing library;
-`telos-import --entities` / `--commentaries` only re-import the Theographic people/places/events / commentaries."""
+`telos-import --entities` / `--commentaries` only re-import the Theographic people/places/events / commentaries;
+`telos-import --normalize` only NFC-normalises the lemma columns."""
 import io
 import json
 import os
 import re
 import sqlite3
 import sys
+import unicodedata
 import urllib.parse
 import urllib.request
 import zipfile
@@ -126,7 +128,15 @@ def build(db):
     print("lexicon", flush=True)
     db.executemany("INSERT OR IGNORE INTO lexicon VALUES (?,?,?,?,?)",
                    stepbible.parse_lexicon(step_lines(stepbible.LEXICONS)))
+    normalize_lemmas(db)
     build_phase2(db)
+
+
+def normalize_lemmas(db):
+    """NFC the lemma columns, so stored lemmas match typed Greek (STEP has oxia U+1F71, keyboards tonos U+03AC)."""
+    db.create_function("nfc", 1, lambda s: s and unicodedata.normalize("NFC", s), deterministic=True)
+    for t in ("tokens", "lexicon"):
+        db.execute(f"UPDATE {t} SET lemma = nfc(lemma) WHERE lemma != nfc(lemma)")
 
 
 def build_phase2(db):
@@ -200,7 +210,8 @@ def build_word_index(db):
 
 
 def main():
-    parts = {"--index": build_search, "--entities": build_entities, "--commentaries": build_commentaries}
+    parts = {"--index": build_search, "--entities": build_entities, "--commentaries": build_commentaries,
+             "--normalize": normalize_lemmas}
     if any(a in parts for a in sys.argv):  # refresh part(s) of an existing library in place
         with sqlite3.connect(LIBRARY_DB) as db:
             for a in sys.argv:

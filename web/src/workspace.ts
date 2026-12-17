@@ -49,14 +49,56 @@ function addPanel(kind: PanelKind, params: Partial<PanelParams> = {}, position?:
 const besideActive = (): AddPanelPositionOptions | undefined =>
   dock.activePanel ? { referencePanel: dock.activePanel, direction: 'within' } : undefined
 
+// ---- placement -------------------------------------------------------------
+// Where a new panel goes (Logos-like): Bibles tab beside Bibles, tools tab into the group already holding tools,
+// a split only happens when both halves stay readable. Shift-click = new column, Ctrl/Cmd-click = new tab
+// (both also skip reusing an existing panel of that kind).
+
+export type Placement = 'auto' | 'tab' | 'split'
+const MIN_SPLIT = 360
+const NON_TOOL = new Set(['bible', 'home', 'newtab'])
+let clickMods = { t: -1e9, shift: false, ctrl: false }
+if (typeof window !== 'undefined') {
+  window.addEventListener('click', (e) => { clickMods = { t: performance.now(), shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey } }, true)
+}
+/** The placement asked for by the click that is (just) being handled. */
+const requested = (): Placement =>
+  performance.now() - clickMods.t > 600 ? 'auto' : clickMods.shift ? 'split' : clickMods.ctrl ? 'tab' : 'auto'
+
+const recentPanels = () => [...byRecency(), ...dock.panels]
+const splitFits = (g: DockviewGroupPanel) => g.width / 2 >= MIN_SPLIT
+
+/** Position for a new `kind` panel; `newtab` = the active launcher tab it replaces (caller closes it). */
+function placeFor(kind: PanelKind, mode: Placement): AddPanelPositionOptions | undefined {
+  const active = dock.activePanel
+  if (!active) return undefined
+  if (mode !== 'split' && active.api.component === 'newtab') return { referencePanel: active, direction: 'within' }
+  const isTool = !NON_TOOL.has(kind)
+  const home = recentPanels().find((p) => (isTool ? !NON_TOOL.has(p.api.component) : p.api.component === 'bible'))?.group
+  if (mode === 'split') return { referenceGroup: home ?? active.group, direction: 'right' }
+  if (home) return { referenceGroup: home, direction: 'within' }
+  // no group of this sort yet: a tool gets its own column beside the active group when there is room
+  return isTool && splitFits(active.group)
+    ? { referenceGroup: active.group, direction: 'right' }
+    : { referenceGroup: active.group, direction: 'within' }
+}
+
+/** Add a panel where placeFor() says, replacing the launcher tab it was opened from. */
+function place(kind: PanelKind, params: Partial<PanelParams>, mode: Placement) {
+  const active = dock.activePanel
+  const position = placeFor(kind, mode)
+  const p = addPanel(kind, params, position)
+  if (active?.api.component === 'newtab' && position && 'referencePanel' in position && position.referencePanel === active) active.api.close()
+  return p
+}
+
 /**
  * New Bible panels join link set A (SPEC). With a ref the new panel leads (set A follows it);
  * without one it adopts the most recently active member's location. A launcher tab that spawned it is replaced.
  */
 export function openBible(bible = defaultBible(), ref?: Ref | null, position?: AddPanelPositionOptions) {
-  const active = dock.activePanel
-  const p = addPanel('bible', { bible, ref: ref ?? currentRef() }, position ?? besideActive())
-  if (!position && active?.api.component === 'newtab') active.api.close()
+  const params = { bible, ref: ref ?? currentRef() }
+  const p = position ? addPanel('bible', params, position) : place('bible', params, requested())
   if (ref) { publish(p.id); setSettings({ lastRef: ref }) } else join(p.id)
   return p
 }
@@ -69,40 +111,31 @@ const GUIDE_KIND: Record<GuideKind, PanelKind> = { passage: 'passageGuide', word
  */
 export function openGuide(kind: GuideKind, loc?: Location) {
   const comp = GUIDE_KIND[kind]
-  const existing = byRecency().find((p) => p.api.component === comp)
+  const mode = requested()
+  const existing = mode === 'auto' && byRecency().find((p) => p.api.component === comp)
   if (existing) {
     if (loc) setLocation(existing, loc)
     existing.api.setActive()
     return existing
   }
-  const active = dock.activePanel
-  const position: AddPanelPositionOptions | undefined = active?.api.component === 'newtab'
-    ? { referencePanel: active, direction: 'within' }
-    : active ? { referenceGroup: active.group, direction: 'right' } : undefined
-  const p = addPanel(comp, { ref: kind === 'passage' ? loc?.ref ?? currentRef() : undefined, word: loc?.word }, position)
-  if (active?.api.component === 'newtab') active.api.close()
+  const p = place(comp, { ref: kind === 'passage' ? loc?.ref ?? currentRef() : undefined, word: loc?.word }, mode)
   if (loc) publish(p.id); else join(p.id)
   return p
 }
 
 /**
  * Open a tool panel (Factbook, Search, Notes, Library, PDF reader, Information, Passage Lists). One of each kind is
- * reused and retargeted with `params`; a new one opens beside the active group (or replaces a launcher tab).
+ * reused and retargeted with `params` (unless Shift/Ctrl-clicked); a new one is placed by placeFor().
  */
 export function openTool(kind: PanelKind, params: Partial<PanelParams> = {}) {
-  const existing = byRecency().find((p) => p.api.component === kind)
+  const mode = requested()
+  const existing = mode === 'auto' && byRecency().find((p) => p.api.component === kind)
   if (existing) {
     if (Object.keys(params).length) existing.api.updateParameters({ ...paramsOf(existing), ...params })
     existing.api.setActive()
     return existing
   }
-  const active = dock.activePanel
-  const position: AddPanelPositionOptions | undefined = active?.api.component === 'newtab'
-    ? { referencePanel: active, direction: 'within' }
-    : active ? { referenceGroup: active.group, direction: 'right' } : undefined
-  const p = addPanel(kind, params, position)
-  if (active?.api.component === 'newtab') active.api.close()
-  return p
+  return place(kind, params, mode)
 }
 export const openFactbook = (fb?: string) => openTool('factbook', fb ? { fb } : {})
 export const openSearch = (search?: Partial<SearchState>) => {

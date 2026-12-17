@@ -8,7 +8,7 @@ import json
 import re
 import sqlite3
 
-from telos import morph
+from telos import library, morph
 from telos.books import book
 from telos.guides import cut, parse_key
 from telos.refs import RefError, find_book, format_ref, make_ref, parse_ref, span
@@ -137,6 +137,14 @@ def _morph_words(db, words, where, args):
     return out
 
 
+def _lemmas(db, val):
+    """Token lemmas equal to val: the exact (NFC) lemma when typed with accents, else every lemma that matches
+    ignoring accents/breathings ('αγαπη'). ponytail: DISTINCT scan of tokens (~0.1 s); index lemma if it drags."""
+    want, exact = library.fold(val), library.nfc(val)
+    found = [l for (l,) in db.execute("SELECT DISTINCT lemma FROM tokens") if l and library.fold(l) == want]
+    return [l for l in found if library.nfc(l) == exact] or found
+
+
 def morph_filter(db, q, where=(), args=()):
     """Morph query -> SQL conditions over tokens. Terms (all must hold for one word):
     G26 / H2617A / strongs:G26 (Strong's; bare number covers its variants), lemma:ἀγάπη or any non-Latin word (lemma),
@@ -152,8 +160,8 @@ def morph_filter(db, q, where=(), args=()):
             where.append("strongs BETWEEN ? AND ?")
             args += [k["lo"], k["hi"]]
         elif field == "lemma" or (not field and not val.isascii()):
-            where.append("lemma = ?")
-            args.append(val)
+            where.append("lemma IN (SELECT value FROM json_each(?))")
+            args.append(json.dumps(_lemmas(db, val)))
         elif field == "morph":
             where.append("morph GLOB ?")
             args.append(val)

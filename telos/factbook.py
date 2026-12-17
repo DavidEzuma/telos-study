@@ -103,7 +103,7 @@ def _detail(db, r):
 
 def suggest(db, q):
     """Disambiguation list: people/places/events by name (exact first, then most verses), books, lemmas."""
-    q = q.strip()
+    q = library.nfc(q.strip())
     if not q:
         return []
     out = []

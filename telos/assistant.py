@@ -12,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import unicodedata
 
 import anthropic
 import keyring
@@ -206,18 +205,12 @@ def t_passage_guide_section(ldb, udb, ref, section):
     return guides.run(ldb, "passage", section, format_ref(_ref(ref)), 0, None)
 
 
-def _fold(s):
-    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c)).casefold()
-
-
 def t_word_study(ldb, udb, strongs_or_lemma):
     key = strongs_or_lemma.strip()
     if not re.fullmatch(r"[HGhg]\d{1,4}[A-Za-z]?", key):
         hit = next((s["key"].split(":", 1)[1] for s in factbook.suggest(ldb, key) if s["kind"] == "lemma"), None)
-        if not hit:  # 'agape' for 'agapē': compare without diacritics (ponytail: full lexicon scan, ~20k rows)
-            want = _fold(key)
-            hit = next((r["strongs"] for r in ldb.execute("SELECT strongs, lemma, translit FROM lexicon ORDER BY strongs")
-                        if want in (_fold(r["lemma"] or ""), _fold((r["translit"] or "").replace(".", "")))), None)
+        if not hit:  # 'agape' for 'agapē': compare without diacritics
+            hit = next(iter(library.lemma_strongs(ldb, key)), None)
         if not hit:
             return {"error": f"No lexicon entry for {key!r}"}
         key = hit

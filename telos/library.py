@@ -1,6 +1,7 @@
 """Read-only queries on library.sqlite. Every function takes an open sqlite3 connection."""
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 from telos import morph
@@ -78,14 +79,37 @@ def _forms(w):
     return f
 
 
+def nfc(s):
+    """User input and stored lemmas compare in NFC (STEP writes oxia U+1F71, keyboards type tonos U+03AC; NFC maps
+    the former to the latter)."""
+    return unicodedata.normalize("NFC", s)
+
+
+def fold(s):
+    """Accent-, breathing-, vowel-point- and case-insensitive form: ἀγάπη, αγαπη and agapē -> αγαπη / agape."""
+    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c)).casefold()
+
+
+def lemma_strongs(db, q):
+    """Strong's numbers whose lemma or transliteration equals q ignoring accents ('ἀγάπη', 'αγαπη', 'agape').
+    ponytail: full lexicon scan (~22k rows, ~0.1 s); add a folded column at import if it drags."""
+    want = fold(q.strip())
+    return [s for s, lemma, tr in db.execute("SELECT strongs, lemma, translit FROM lexicon ORDER BY strongs")
+            if want in (fold(lemma or ""), fold((tr or "").replace(".", "")))]
+
+
 def lexicon_search(db, q, limit=10):
     """English word -> Strong's: ranked by how often BSB renders the number with q (or an inflection),
-    then by lexicon gloss match, then total BSB occurrences. A Strong's number (G26) returns that entry.
-    Base numbers (H2617); lemma/gloss from the first non-name sense, preferring one whose gloss matches q."""
-    w = q.strip().lower()
+    then by lexicon gloss match, then total BSB occurrences. A Strong's number (G26) returns that entry; a lemma or
+    transliteration (any accents) returns its entries. Base numbers (H2617); lemma/gloss from the first non-name
+    sense, preferring one whose gloss matches q."""
+    w = nfc(q).strip().lower()
     m = re.fullmatch(r"([hg])0*(\d{1,4})[a-z]?", w)
     if m:
         hits, glossed, match = {f"{m[1].upper()}{int(m[2]):04d}": 0}, set(), lambda g: False
+    elif w and not w.isascii():  # Greek/Hebrew lemma
+        glossed, match = {s[:5] for s in lemma_strongs(db, w)}, lambda g: False
+        hits = dict.fromkeys(glossed, 0)
     elif w:
         forms = _forms(w)
         gloss_re = re.compile(r"\b(" + "|".join(map(re.escape, forms)) + r")\b")
@@ -97,6 +121,8 @@ def lexicon_search(db, q, limit=10):
         stem = w[:-1] if len(w) > 3 and w[-1] in "ey" else w
         glossed = {s[:5] for s, g in db.execute("SELECT strongs, gloss FROM lexicon WHERE gloss LIKE ?", (f"%{stem}%",))
                    if match(g)}
+        if not hits and not glossed:  # not English: a transliteration ('agape')
+            glossed = {s[:5] for s in lemma_strongs(db, w)}
         for s in glossed:
             hits.setdefault(s, 0)
     else:

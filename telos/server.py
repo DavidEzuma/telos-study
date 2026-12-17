@@ -439,7 +439,7 @@ def suggestions(q, bibles, layouts, lookup=lambda w: []):
                     out.append({"kind": "command", "label": f"open {b['id']} …", "detail": f"Open {b['name']}",
                                 "action": {"type": "complete", "text": f"open {b['id']} "}})
 
-    m = re.fullmatch(r"(?:word\s+)?([a-z]{3,}|[hg]\d{1,4}[a-z]?)", low)
+    m = re.fullmatch(r"(?:word\s+)?([a-z]{3,}|[hg]\d{1,4}[a-z]?|[^\x00-\x7f\s]{2,})", low)  # last: Greek/Hebrew lemma
     if m and m[1] != "word" and (low.startswith("word") or not out):  # a book name isn't an English word
         out += [{"kind": "word", "label": f"{w['strongs']} {w['lemma'] or ''}".strip(),
                  "detail": f"Word study · {w['translit'] or ''} “{w['gloss'] or ''}” · {w['count']}×",

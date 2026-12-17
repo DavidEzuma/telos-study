@@ -1,0 +1,61 @@
+/* Design tokens — docs/SPEC.md "Visual design". Theme is resolved to data-theme on <html> by App.tsx. */
+:root {
+  --bg: #FAF8F4;
+  --surface: #FFFFFF;
+  --surface-2: #F2EFE8;
+  --border: #E4DFD4;
+  --text: #1F1D1A;
+  --text-muted: #6B655A;
+  --accent: #B08D3E;
+  --accent-text: #7D6224;
+  --accent-soft: #F3EAD3;
+  --link-a: #B08D3E;
+  --link-b: #5E7F8C;
+  --link-c: #8A6A8F;
+  --danger: #A5523F;
+  --on-accent: #FFFFFF;
+  --hover: rgba(31, 29, 26, 0.05);
+  --shadow-1: 0 1px 2px rgba(31, 29, 26, 0.05);
+  --shadow-2: 0 10px 32px rgba(31, 29, 26, 0.10), 0 2px 6px rgba(31, 29, 26, 0.05);
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px;
+  --r-control: 6px;
+  --r-card: 10px;
+  --row: 32px;
+
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-scripture: "Literata", Georgia, serif;
+  --font-hebrew: "Noto Serif Hebrew", "Literata", serif;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #151412;
+  --surface: #1D1B18;
+  --surface-2: #25231F;
+  --border: #34312B;
+  --text: #ECE8E0;
+  --text-muted: #A39C8E;
+  --accent: #C9A75A;
+  --accent-text: #D9BC7A;
+  --accent-soft: #3A3222;
+  --link-a: #C9A75A;
+  --link-b: #86A7B4;
+  --link-c: #B394B8;
+  --danger: #D48B78;
+  --on-accent: #1F1A0E;
+  --hover: rgba(236, 232, 224, 0.06);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 12px 36px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+
+/* Reduced motion (OS preference or the setting): CSS transitions and keyframes become instant. */
+:root[data-rm="true"] *,
+:root[data-rm="true"] *::before,
+:root[data-rm="true"] *::after {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}

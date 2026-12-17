@@ -1,0 +1,116 @@
+/* Telos theme for dockview: every --dv-* variable is mapped to our tokens; groups render as bordered cards. */
+.dockview-theme-telos {
+  --dv-paneview-active-outline-color: var(--accent);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-tabs-and-actions-container-font-size: 12.5px;
+  --dv-tabs-and-actions-container-height: 34px;
+  --dv-tabs-and-actions-container-background-color: var(--surface);
+  --dv-group-view-background-color: var(--surface);
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: var(--text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-tab-divider-color: transparent;
+  --dv-tab-font-size: inherit;
+  --dv-tab-margin: 0;
+  --dv-tab-margin-block: 0;
+  --dv-tab-margin-inline: 0;
+  --dv-tab-border-radius: 0;
+  --dv-tab-close-icon-size: inherit;
+  --dv-separator-border: transparent;
+  --dv-border-radius: 10px;
+  --dv-spacing-padding: 0px;
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--accent);
+  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-transition-delay: 0.25s;
+  --dv-sash-border-radius: 3px;
+  --dv-dropdown-border-radius: 8px;
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-drag-over-border: 1px solid var(--accent);
+  --dv-edge-dock-indicator-color: var(--accent);
+  --dv-edge-drop-strip-size: 8px;
+  --dv-dnd-compass-color: var(--surface);
+  --dv-dnd-compass-cell-color: var(--surface-2);
+  --dv-dnd-compass-edge-cell-color: var(--surface-2);
+  --dv-dnd-compass-active-cell-color: var(--accent);
+  --dv-smart-guides-color: var(--accent);
+  --dv-smart-guides-preview-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  --dv-icon-hover-background-color: var(--hover);
+  --dv-tabs-container-scrollbar-color: var(--border);
+  --dv-scrollbar-background-color: var(--border);
+  --dv-context-menu-background-color: var(--surface);
+  --dv-context-menu-color: var(--text);
+  --dv-floating-box-shadow: var(--shadow-2);
+  --dv-floating-border: 1px solid var(--border);
+  --dv-floating-group-border: none;
+  --dv-floating-group-dragging-opacity: 0.7;
+  --dv-floating-titlebar-height: 22px;
+  --dv-floating-titlebar-background-color: var(--surface);
+  --dv-floating-titlebar-border-bottom: none;
+  --dv-overlay-z-index: 999;
+  --dv-tab-group-color: var(--accent);
+  --dv-tab-group-color-grey: var(--text-muted);
+  --dv-tab-group-color-blue: var(--link-b);
+  --dv-tab-group-color-purple: var(--link-c);
+  --dv-tab-group-color-yellow: var(--accent);
+  --dv-tab-group-color-orange: var(--accent);
+  --dv-tab-group-color-red: var(--danger);
+  --dv-tab-group-color-pink: var(--link-c);
+  --dv-tab-group-color-green: var(--link-b);
+  --dv-tab-group-color-cyan: var(--link-b);
+  --dv-tab-group-chip-padding: 2px 8px;
+  --dv-tab-group-chip-border-radius: 6px;
+  --dv-tab-group-chip-font-size: 11px;
+  --dv-tab-group-line-height: 2px;
+  --dv-tab-group-line-opacity: 0.6;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.dockview-theme-telos .dv-dockview { background: var(--bg); }
+.dockview-theme-telos .dv-groupview {
+  border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden;
+  background: var(--surface); box-shadow: var(--shadow-1);
+}
+.dockview-theme-telos .dv-groupview:focus { outline: none; }
+.dockview-theme-telos .dv-tabs-and-actions-container { position: relative; border-bottom: 1px solid var(--border); padding-left: 2px; }
+.dockview-theme-telos .dv-pre-actions-container { position: static; width: 0; }
+.dockview-theme-telos .dv-tab { padding: 0; outline: none !important; }
+.dockview-theme-telos .dv-tab::after { display: none; }
+.dockview-theme-telos .dv-tab:hover { background: var(--hover); }
+.dockview-theme-telos .dv-resize-container { border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow-2); overflow: hidden; }
+.dockview-theme-telos .dv-resize-container .dv-groupview { border: 0; border-radius: 0; box-shadow: none; }
+.dockview-theme-telos .dv-drop-target-selection, .dockview-theme-telos .dv-drop-target-anchor { border-radius: var(--r-card); }
+.dockview-theme-telos .dv-context-menu { border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow-2); padding: 4px; font: 400 13px var(--font-ui); }
+.dockview-theme-telos .dv-context-menu-item { border-radius: var(--r-control); min-height: 30px; }
+.dockview-theme-telos .dv-context-menu-item:hover { background: var(--hover); }
+.dockview-theme-telos .dv-context-menu-separator { background: var(--border); }
+
+/* our tab */
+.tab { display: flex; align-items: center; gap: 7px; height: 100%; padding: 0 6px 0 11px; white-space: nowrap; font-weight: 500; }
+.tab > svg { color: var(--text-muted); }
+.dv-active-tab .tab > svg { color: var(--accent-text); }
+.tab-title { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.tab-close { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--text-muted); opacity: 0; transition: opacity 0.12s, background 0.12s; }
+.dv-tab:hover .tab-close, .dv-active-tab .tab-close, .tab-close:focus-visible { opacity: 1; }
+.tab-close:hover { background: var(--hover); color: var(--text); }
+.link-badge {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; border-radius: 5px;
+  font: 700 10px/1 var(--font-ui); color: #fff; background: var(--text-muted); transition: transform 0.12s, background 0.2s;
+}
+button.link-badge:hover { transform: scale(1.12); }
+.link-badge[data-set="A"] { background: var(--link-a); }
+.link-badge[data-set="B"] { background: var(--link-b); }
+.link-badge[data-set="C"] { background: var(--link-c); }
+.link-badge[data-set="none"] { background: none; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border); }
+:root[data-theme="dark"] .link-badge:not([data-set="none"]) { color: #1b1916; }
+.tab-underline { position: absolute; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); pointer-events: none; z-index: 1; }
+.dv-inactive-group .tab-underline { background: var(--text-muted); opacity: 0.45 !important; }
+.group-actions { display: flex; align-items: center; gap: 1px; height: 100%; padding: 0 5px; }
+.watermark { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); }

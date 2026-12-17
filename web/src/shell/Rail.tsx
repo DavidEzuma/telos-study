@@ -1,0 +1,173 @@
+// Left rail (narrow / wide) and its origin-aware flyouts: Bibles, Layouts, Settings.
+import {
+  BookOpen, Compass, Home, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Trash2,
+} from 'lucide-react'
+import { useRef, useState } from 'react'
+import { usingMock } from '../api/client'
+import { openGo, setFlyout, setSettings, useStore, type Flyout } from '../store'
+import type { LayoutMeta } from '../types'
+import { HoldButton, ProgressButton, Segmented, Toggle } from '../ui/controls'
+import { LiquidHeart } from '../ui/effects'
+import { GlideIndicator } from '../ui/GlideIndicator'
+import { Popover } from '../ui/Popover'
+import { deleteLayout, loadLayout, openBible, openHome, renameLayout, restoreLast, saveLayout, togglePin } from '../workspace'
+
+const ITEMS = [
+  { id: 'home', icon: Home, label: 'Home' },
+  { id: 'go', icon: Search, label: 'Go', hint: 'Ctrl+K' },
+  { id: 'bibles', icon: BookOpen, label: 'Bibles' },
+  { id: 'layouts', icon: LayoutGrid, label: 'Layouts' },
+  { id: 'guides', icon: Compass, label: 'Guides', disabled: 'Guides arrive in Phase 2' },
+]
+
+export function Rail() {
+  const wide = useStore((s) => s.settings.railWide)
+  const flyout = useStore((s) => s.flyout)
+  const goOpen = useStore((s) => s.go.open)
+  const activeKind = useStore((s) => s.activeKind)
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const active = flyout ?? (goOpen ? 'go' : activeKind === 'home' ? 'home' : activeKind === 'bible' ? 'bibles' : null)
+  const click = (id: string) => {
+    if (id === 'home') { setFlyout(null); openHome() }
+    else if (id === 'go') openGo()
+    else setFlyout(flyout === id ? null : (id as Flyout))
+  }
+  const item = (it: { id: string; icon: typeof Home; label: string; hint?: string; disabled?: string }) => (
+    <button
+      key={it.id}
+      ref={(el) => { refs.current[it.id] = el }}
+      className="rail-item"
+      data-active={active === it.id}
+      aria-disabled={!!it.disabled}
+      aria-label={it.label}
+      title={it.disabled ?? (it.hint ? `${it.label} (${it.hint})` : it.label)}
+      onClick={() => !it.disabled && click(it.id)}
+    >
+      <it.icon size={18} strokeWidth={1.75} />
+      <span className="rail-label">{it.label}</span>
+      {it.disabled && <span className="rail-soon">Phase 2</span>}
+    </button>
+  )
+  const close = () => setFlyout(null)
+  return (
+    <nav className="rail" data-wide={wide} aria-label="Main">
+      <div className="brand"><span className="brand-mark">τ</span><span className="brand-name">Telos</span></div>
+      <div className="rail-items">
+        {ITEMS.map(item)}
+        <span className="spacer" />
+        {item({ id: 'settings', icon: SettingsIcon, label: 'Settings' })}
+        <button className="rail-item" aria-label={wide ? 'Collapse rail' : 'Expand rail'} title={wide ? 'Collapse rail' : 'Expand rail'}
+          onClick={() => setSettings({ railWide: !wide })}>
+          {wide ? <PanelLeftClose size={18} strokeWidth={1.75} /> : <PanelLeftOpen size={18} strokeWidth={1.75} />}
+          <span className="rail-label">Collapse</span>
+        </button>
+        {/* after the items: its layout effect must run once their refs are attached */}
+        <GlideIndicator axis="y" className="rail-indicator" watch={active} getTarget={() => (active ? refs.current[active] : null)} />
+      </div>
+      <Popover open={flyout === 'bibles'} anchor={refs.current.bibles ?? null} side="right" onClose={close}><BiblesFlyout /></Popover>
+      <Popover open={flyout === 'layouts'} anchor={refs.current.layouts ?? null} side="right" onClose={close}><LayoutsFlyout /></Popover>
+      <Popover open={flyout === 'settings'} anchor={refs.current.settings ?? null} side="right" align="end" onClose={close}><SettingsFlyout /></Popover>
+    </nav>
+  )
+}
+
+function BiblesFlyout() {
+  const bibles = useStore((s) => s.bibles)
+  return (
+    <div className="flyout">
+      <div className="flyout-title">Bibles</div>
+      <div className="menu">
+        {bibles.map((b) => (
+          <button key={b.id} className="menu-item tall" onClick={() => { openBible(b.id); setFlyout(null) }}>
+            <span className="menu-key">{b.id}</span>
+            <span className="stack"><span>{b.name}</span>{b.hasTokens && <span className="muted small">Original language · word data</span>}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function LayoutsFlyout() {
+  const layouts = useStore((s) => s.layouts)
+  const current = useStore((s) => s.layoutName)
+  const [query, setQuery] = useState('')
+  const [name, setName] = useState(() => (layouts.find((l) => l.name === current && !l.builtin) ? current! : ''))
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const shown = layouts.filter((l) => l.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const pinned = shown.filter((l) => l.pinned)
+  const taken = layouts.some((l) => l.builtin && l.name.toLowerCase() === name.trim().toLowerCase())
+  const load = (n: string) => { loadLayout(n); setFlyout(null) }
+
+  const row = (l: LayoutMeta) => (
+    <div key={l.name} className="layout-row" data-current={l.name === current}>
+      {renaming === l.name ? (
+        <input className="input" autoFocus defaultValue={l.name} aria-label="Layout name" onBlur={() => setRenaming(null)}
+          onKeyDown={(e) => {
+            const to = e.currentTarget.value.trim()
+            if (e.key === 'Escape') { e.stopPropagation(); setRenaming(null) }
+            if (e.key === 'Enter' && to && to !== l.name) renameLayout(l.name, to).finally(() => setRenaming(null))
+          }} />
+      ) : (
+        <button className="layout-name" onClick={() => load(l.name)}>
+          <LayoutGrid size={16} strokeWidth={1.75} /><span>{l.name}</span>
+        </button>
+      )}
+      <button className="icon-btn small" aria-pressed={l.pinned} aria-label={`Pin ${l.name}`} title="Pin to top" onClick={() => togglePin(l.name)}>
+        <LiquidHeart on={l.pinned} />
+      </button>
+      {!l.builtin && (
+        <>
+          <button className="icon-btn small" aria-label={`Rename ${l.name}`} title="Rename" onClick={() => setRenaming(l.name)}><Pencil size={14} strokeWidth={1.75} /></button>
+          <HoldButton label="Delete layout" onConfirm={() => deleteLayout(l.name)}><Trash2 size={14} strokeWidth={1.75} /></HoldButton>
+        </>
+      )}
+    </div>
+  )
+
+  return (
+    <div className="flyout layouts-flyout">
+      <div className="flyout-title">Layouts</div>
+      <div className="save-row">
+        <input className="input" placeholder="Save current layout as…" value={name} aria-label="New layout name" onChange={(e) => setName(e.target.value)} />
+        <ProgressButton disabled={!name.trim() || taken} onClick={() => saveLayout(name.trim())}>Save</ProgressButton>
+      </div>
+      <div className="search-row">
+        <Search size={14} strokeWidth={1.75} />
+        <input placeholder="Find a layout" value={query} aria-label="Find a layout" onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      <div className="flyout-scroll">
+        {pinned.length > 0 && <><div className="menu-title">Pinned</div>{pinned.map(row)}</>}
+        <div className="menu-title">All layouts</div>
+        {shown.filter((l) => !l.pinned).map(row)}
+        {!shown.length && <p className="muted pad">No layouts match.</p>}
+      </div>
+      <button className="list-row foot" onClick={() => { restoreLast(); setFlyout(null) }}>
+        <RotateCcw size={16} strokeWidth={1.75} /><span>Restore last session</span>
+      </button>
+    </div>
+  )
+}
+
+function SettingsFlyout() {
+  const s = useStore((st) => st.settings)
+  return (
+    <div className="flyout settings-flyout">
+      <div className="flyout-title">Settings</div>
+      <div className="setting">
+        <span>Theme</span>
+        <Segmented label="Theme" value={s.theme} onChange={(theme) => setSettings({ theme })}
+          options={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
+      </div>
+      <div className="setting">
+        <span>Wide rail<small>Show labels beside the icons</small></span>
+        <Toggle label="Wide rail" checked={s.railWide} onChange={(railWide) => setSettings({ railWide })} />
+      </div>
+      <div className="setting">
+        <span>Reduce motion<small>{s.reducedMotion === 'on' ? 'Animations are off' : 'Follows your system setting'}</small></span>
+        <Toggle label="Reduce motion" checked={s.reducedMotion === 'on'} onChange={(on) => setSettings({ reducedMotion: on ? 'on' : 'system' })} />
+      </div>
+      <p className="muted small pad">Telos Study · Phase 1{usingMock ? ' · mock data' : ''}</p>
+    </div>
+  )
+}

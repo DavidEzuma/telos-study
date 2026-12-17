@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from telos import factbook, guides, library, notes, pdfs, search, userdata
+from telos import assistant, factbook, guides, home, library, notes, pdfs, plans, search, textops, userdata
 from telos.books import BOOKS
 from telos.refs import RefError, book_matches, format_ref, parse_ref
 
@@ -208,6 +208,112 @@ def create_app(library_db, user_db, token, static_dir=None):
             body = {**body, "items": [{"ref": r} for r in guide_call(
                 search.refs, ldb, s.get("kind", "bible"), s.get("q", ""), s.get("bible"), s.get("range"))]}
         return guide_call(notes.create_passage_list, db, body)
+
+    # ------------------------------------------------------------ Phase 4: plans, compare, copy, home
+
+    @app.get("/api/plans/templates")
+    def plan_templates():
+        return plans.templates()
+
+    @app.get("/api/plans")
+    def list_plans(db: Usr):
+        return plans.list_plans(db)
+
+    @app.post("/api/plans")
+    def create_plan(db: Usr, body: dict = Body(...)):
+        return guide_call(plans.create_plan, db, body)
+
+    @app.get("/api/plans/{pid}")
+    def get_plan(db: Usr, pid: int):
+        return found(plans.get_plan(db, pid))
+
+    @app.put("/api/plans/{pid}")
+    def put_plan(db: Usr, pid: int, body: dict = Body(...)):
+        return found(plans.update_plan(db, pid, body))
+
+    @app.delete("/api/plans/{pid}", status_code=204)
+    def delete_plan(db: Usr, pid: int):
+        found(plans.delete_plan(db, pid) or None)
+        return Response(status_code=204)
+
+    @app.get("/api/plans/{pid}/day/{day}")
+    def plan_day(db: Usr, pid: int, day: int):
+        return found(plans.get_day(db, pid, day))
+
+    @app.put("/api/plans/{pid}/day/{day}")
+    def plan_day_done(db: Usr, pid: int, day: int, body: dict = Body(...)):
+        return found(plans.set_done(db, pid, day, body.get("done", True)))
+
+    @app.post("/api/plans/{pid}/skip-to-latest")
+    def plan_skip(db: Usr, pid: int):
+        return found(plans.skip_to_latest(db, pid))
+
+    def csv(s):
+        return [x.strip() for x in (s or "").split(",") if x.strip()]
+
+    @app.get("/api/compare")
+    def compare(db: Lib, ref: str, bibles: str = "BSB,KJV,WEB", base: str | None = None, ignore: str = ""):
+        return guide_call(lambda: textops.compare(db, notes.to_ref(ref), csv(bibles), base, csv(ignore)))
+
+    @app.get("/api/copy")
+    def copy(db: Lib, ref: str, bible: str = "BSB", format: str = "plain", refPosition: str = "before",
+             numbers: bool = True, quotes: bool = False, abbr: bool = True, layout: str = "paragraph"):
+        return guide_call(textops.copy, db, ref, bible, format, refPosition, numbers, quotes, abbr, layout == "lines")
+
+    @app.get("/api/home")
+    def home_data(db: Lib, udb: Usr, bible: str = "BSB"):
+        return home.home(db, udb, bible=bible)
+
+    # ------------------------------------------------------------ Phase 5: Claude study assistant
+
+    @app.get("/api/assistant/status")
+    def assistant_status():
+        return assistant.status()
+
+    @app.post("/api/assistant/login")
+    def assistant_login():
+        if not assistant.login():
+            raise HTTPException(409, "The ant CLI is not installed")
+        return {"started": True}
+
+    @app.post("/api/assistant/apikey")
+    def assistant_set_key(body: dict = Body(...)):
+        try:
+            guide_call(assistant.set_key, body.get("key"))
+        except assistant.keyring.errors.KeyringError:
+            raise HTTPException(500, "No system keyring available")
+        return {"stored": True}  # never echo the key
+
+    @app.delete("/api/assistant/apikey", status_code=204)
+    def assistant_delete_key():
+        assistant.delete_key()
+        return Response(status_code=204)
+
+    @app.get("/api/assistant/conversations")
+    def conversations(db: Usr):
+        return assistant.list_conversations(db)
+
+    @app.get("/api/assistant/conversations/{cid}")
+    def conversation(db: Usr, cid: int):
+        return found(assistant.get_conversation(db, cid))
+
+    @app.delete("/api/assistant/conversations/{cid}", status_code=204)
+    def delete_conversation(db: Usr, cid: int):
+        found(assistant.delete_conversation(db, cid) or None)
+        return Response(status_code=204)
+
+    @app.post("/api/assistant/chat")
+    def assistant_chat(db: Usr, body: dict = Body(...)):
+        cid, model, history = guide_call(assistant.prepare, db, body)
+
+        def events():  # own connections: request dependencies may close before the stream ends
+            ldb, udb = library.connect(library_db, user_db), userdata.connect(user_db)
+            try:
+                yield from assistant.chat(ldb, udb, cid, model, history)
+            finally:
+                ldb.close()
+                udb.close()
+        return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/layouts")
     def layouts(db: Usr):

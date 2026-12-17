@@ -29,6 +29,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS pdf_fts USING fts5(text, content='pdf_page', 
 CREATE TABLE IF NOT EXISTS ref_index(resource INTEGER, page INTEGER, book INTEGER, chapter INTEGER,
     verse_start INTEGER, verse_end INTEGER, pos INTEGER);  -- pos = character offset of the citation in the page text
 CREATE INDEX IF NOT EXISTS ref_index_ref ON ref_index(book, chapter);
+-- Phase 4/5. sessions: JSON [{day, date|null, refs: [Ref], done}]; messages: JSON Messages API turns, content blocks
+-- stored exactly as the API returned them (replayed unchanged).
+CREATE TABLE IF NOT EXISTS reading_plans(id INTEGER PRIMARY KEY, name TEXT NOT NULL, template TEXT, start TEXT,
+    days TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]', bible TEXT, sessions TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0, created TEXT, updated TEXT);
+CREATE TABLE IF NOT EXISTS assistant_conversations(id INTEGER PRIMARY KEY, title TEXT, model TEXT,
+    messages TEXT NOT NULL DEFAULT '[]', created TEXT, updated TEXT);
 """
 DEFAULT_STYLES = [("Yellow", "#F4D35E", "background", "1"), ("Green", "#A8D5A2", "background", "2"),
                   ("Blue", "#9CC3E6", "background", "3"), ("Pink", "#F2A7C3", "background", "4"),

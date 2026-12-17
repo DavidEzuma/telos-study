@@ -44,6 +44,10 @@ telos/
   pdfs.py               # PDF import (pypdf): pages + FTS5 + Bible-reference index (user.sqlite)
   search.py             # Bible (FTS5) / Morph (tokens) / Books (PDF FTS5) search
   factbook.py           # Factbook: entity keys, suggest, lens-filtered section reports
+  plans.py              # reading plans: templates (incl. embedded M'Cheyne table), schedule, groups (user.sqlite)
+  textops.py            # Text Comparison (difflib word diff) + Copy Verses (plain/HTML/Markdown)
+  home.py               # Home dashboard data + curated verse-of-the-day list
+  assistant.py          # Claude study assistant: auth status, tool loop + SSE, read-only tools, conversations
   importers/            # download + build library.sqlite (ebible, bsb, stepbible, openbible, helloao,
                         #   theographic, parallels; __init__.py:main)
 tests/                  # pytest
@@ -101,6 +105,10 @@ notes(id, title, body (markdown), notebook, anchors JSON [[bible|null, book, sta
 passage_lists(id, name, items JSON [{ref, display, note}], created, updated)
 pdf_books(id, title, path, pages, added); pdf_page(book, page, text); pdf_fts (fts5, external content = pdf_page)
 ref_index(resource → pdf_books.id, page, book, chapter, verse_start, verse_end, pos)  -- one row per citation per chapter
+-- Phase 4/5
+reading_plans(id, name, template, start ISO|NULL (= anytime), days JSON [0-6, 0 = Monday], bible,
+              sessions JSON [{day, date|null, refs: [Ref], done}], archived, created, updated)
+assistant_conversations(id, title, model, messages JSON (Messages API turns; assistant content stored as returned), created, updated)
 ```
 The library connection attaches user.sqlite read-only as `u`; table names never clash, so guides/factbook/search
 query notes and PDFs unqualified (writes always go through the user connection).
@@ -137,6 +145,20 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `GET /api/library/{id}/file` · `DELETE /api/library/{id}` | the original PDF (token may be `?t=` for `<iframe src>`); delete removes pages, FTS rows and citations |
 | `GET /api/info?bible=TAGNT&ref=John 3:16&pos=1` | `{bible, ref, display, pos, token: {pos, surface, lemma, strongs, morph, label, gloss}\|null, english (BSB rendering), bsbPos, lexicon}`. Token bibles: `pos` = token pos; English bibles: `pos` = BSB word `pos` from `/api/interlinear`. Unknown word → 404 |
 | `GET /api/interlinear?bible=BSB&book=43&chapter=3` | `{bible, book, chapter, title, verses: [{v, text, words: [{pos, english, strongs, lemma, translit, gloss, token: {…}\|null}]}]}` — BSB words in English order aligned to TAHOT/TAGNT tokens. Only BSB; else 404 |
+| `GET /api/plans/templates` | `[{id: bible-year\|nt-90\|psalms-proverbs\|mcheyne\|custom, name, description, sessions}]` |
+| `GET /api/plans` | `{today: [Plan], anytime: [...], later: [...], archived: [...]}` (see Reading plans) |
+| `POST /api/plans` | body `{template, name?, start? (ISO, default today; null = anytime), days? [0-6], bible?, range? + sessions? (custom)}` → Plan + `sessions`; bad template/range/date → 400 |
+| `GET/PUT/DELETE /api/plans/{id}` | Plan + `sessions: [Session]`; PUT `{name?, bible?, archived?}` |
+| `GET /api/plans/{id}/day/{n}` · `PUT` `{done: bool}` | one Session `{day, date, refs: [{ref, display}], done}` |
+| `POST /api/plans/{id}/skip-to-latest` | reschedules every unread session from today on the reading days → Plan |
+| `GET /api/compare?ref=&bibles=BSB,KJV,WEB&base=BSB&ignore=case,punct,marks` | `{ref, display, base, bibles, ignore, average: {bible: %}, verses: [{chapter, verse, display, texts: {bible: {text, words, ops: [{op: equal\|insert\|delete\|replace, base: [i, j], words: [k, l]}] \| null, percent}}}]}` — `ops` index whitespace words of base/this text; base and missing verses have `ops: null` (missing: `text: null, percent: null`) |
+| `GET /api/copy?ref=&bible=BSB&format=plain\|html\|markdown&refPosition=before\|after&numbers=true&quotes=false&abbr=true&layout=paragraph\|lines` | `{format, bible, refs: [display], text, plain? (html only)}`; `ref` is a reference list (`John 3:16-18; Rom 8:28, 31`) |
+| `GET /api/home?bible=BSB` | `{continueReading: {ref, display, bible, source: settings\|snapshot}\|null, plans: [Plan] (today + anytime), verseOfDay: {date, ref, display, bible, text}, recentNotes: [Note ≤ 5], pinnedLayouts, stats: {bibles, commentaries, pdfs, notes, highlights, plans}}` |
+| `GET /api/assistant/status` | `{signedIn, method: "ant"\|"apikey"\|null, account: {organization?, email?, workspace?, profile?}\|null, ant: {installed}, keyring: bool, install: {windows, macos, linux, go}\|null, models, defaultModel}` |
+| `POST /api/assistant/login` | starts `ant auth login` in its own console (user finishes in the browser) → `{started: true}`; no `ant` → 409 |
+| `POST /api/assistant/apikey` `{key}` · `DELETE` | stores/removes the key in the OS keyring (service `telos-study`) → `{stored: true}` / 204; the key is never returned or logged |
+| `GET /api/assistant/conversations` · `GET/DELETE /{id}` | list `[{id, title, model, created, updated}]`; record adds `messages` (Messages API turns, content blocks by `type`) |
+| `POST /api/assistant/chat` | body `{conversationId?, messages: [{role, content}], model?, context?: {ref?, word?, panelKinds?}}` → `text/event-stream` (see Assistant). Bad model/messages → 400, unknown conversation → 404 |
 | `GET /api/layouts` | `[{name, builtin, pinned, updated}]` |
 | `GET /api/layouts/{name}` | `{name, workspace: <dockview JSON>, linkSets: {A: Ref\|null, B: ..., C: ...}}` |
 | `PUT /api/layouts/{name}` | body same shape; upsert |
@@ -303,6 +325,52 @@ Spacing 4/8 grid; radius 6 (controls) / 10 (cards); 1px borders, very soft shado
 - Sign-in: "Sign in with Anthropic" runs `ant auth login` (Claude Console browser sign-in; billed to the Console org). Fallback: paste an API key, stored with `keyring` (Windows Credential Manager). Python SDK zero-arg `anthropic.Anthropic()` resolves either.
 - Model default `claude-opus-5-5`; picker: `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`. Adaptive thinking, streaming.
 - Read-only tools over the library (search Bible, get passage, get guide section, search PDFs); answers cite refs/resources as clickable links that open panels. Never writes notes/highlights without explicit confirmation.
+
+Backend (`telos/assistant.py`):
+- **Status**: `ant` = `shutil.which("ant")` unless `--version` names Apache Ant; `ant auth status` is parsed and counts as
+  signed in only with an `(active) *` row inside its `Credentials` block. A keyring key wins (method `apikey`) and is
+  passed as `api_key`; otherwise the zero-arg client resolves `ANTHROPIC_API_KEY` or the `ant` profile. No `ant`:
+  `install` carries guidance (Windows: `go install …/anthropic-cli/v2/cmd/ant@latest`, release zips or WSL; macOS: brew;
+  Linux: the quickstart page — the docs give no winget package).
+- **Request** (`client.beta.messages.stream`, manual tool loop ≤ 12 requests per message): `max_tokens` 64000,
+  `thinking: {type: adaptive, display: summarized}`, `output_config.effort` medium (Fable 5.2: high), top-level
+  `cache_control: ephemeral`; Opus 5.5 / Sonnet 5.5 / Fable 5.2 add `betas: [server-side-fallback-2026-07-01]` +
+  `fallbacks: "default"` (refusal fallbacks routed by Anthropic; Haiku 5.5 has none). System prompt and tool list are
+  constant; per-request context (`ref`, `word`, `panelKinds`) is an `<app_context>` text block in the user turn.
+- **Tools** (all `strict: true`, `eager_input_streaming: true`, validated locally before running; failures return
+  `is_error` results): `get_passage(ref, bible?)`, `search_bible(query, bible?, range?)`,
+  `passage_guide_section(ref, section)`, `word_study(strongs_or_lemma)`, `factbook_lookup(query)`,
+  `search_library(query)` (PDFs; hits carry `res: pdf:<book>#<page>`), `list_notes(ref)`. Results capped at 20k chars.
+- **Stop reasons**: `tool_use` → run tools, loop; `pause_turn` → re-send; `refusal` (whole fallback chain declined) →
+  `refusal` event, turn not kept; `max_tokens` with a tool call → error event, turn not kept; unparseable tool JSON →
+  re-issue (≤ 2). History is append-only; assistant content is stored as returned (thinking replays unchanged); after a
+  mid-output fallback, non-text blocks before the last `fallback` block are dropped, the block stays.
+- **SSE events** (`event: <type>\ndata: <json>`): `thinking {text}` (summary deltas), `text {text}`,
+  `tool_use {id, name, input}`, `tool_result {id, name, isError}`, `fallback {from, to}`,
+  `refusal {category, explanation}`, `error {kind: auth|permission|rate_limit|api|connection|max_tokens|bad_tool_json,
+  message}`, then always `done {conversationId, stopReason, model}`. The frontend POSTs with `fetch` (token header) and
+  reads the body stream.
+- **Link tokens** in answers: `[[ref:John 3:16]]`, `[[res:<id>|<label>]]` (`<id>` = bible/commentary id or
+  `pdf:<book>#<page>`).
+
+## Reading plans, Text Comparison, Copy Verses, Home (Phase 4)
+
+- **Plans** (`telos/plans.py`): templates are generated, chapters split into sessions balanced by verse count
+  (Bible in a Year 365, NT in 90 days, Psalms & Proverbs 31 = Proverbs n + a share of Psalms, Custom = any `range`
+  (Search range syntax) over `sessions`). M'Cheyne is embedded as a compact table (365 days × 4 tracks, transcribed from
+  github.com/speric/mcheyne-api, public-domain 1842 calendar). No Chronological template: no open whole-Bible
+  chronological ordering found (Theographic dates cover events, not Psalms/epistles). Sessions carry explicit dates on
+  the chosen weekdays. Plan = `{id, name, template, start, end, days, bible, total, done, percent, behind, due: [Session]
+  (today + overdue), next, group, archived, created, updated}`; groups: today (something due), anytime (no start),
+  later, archived (archived or finished).
+- **Text Comparison** (`telos/textops.py`): `difflib.SequenceMatcher` over whitespace words, normalised per `ignore`
+  (case = casefold, punct = drop Unicode P*, marks = drop combining marks); percent = `100 × (1 − ratio)`.
+- **Copy Verses**: verse numbers (`16` plain, `**16**` md, `<sup>` html; `c:v` after a chapter change), quotes, label
+  `John 3:16 BSB` before (`label text`) or after (`text (label)`); lines layout puts each verse on its own line; Markdown
+  is a blockquote, HTML a `<blockquote>` with `<cite>`.
+- **Home**: continue reading = `settings.lastRef` (`{ref, bible?}`, the frontend may PUT it) else link set A of the
+  newest snapshot; verse of the day = `home.VOTD[date.toordinal() % len]` (468 curated refs), text from `bible`.
+- Visual Copy (verse → image) is frontend-only.
 
 ## Conventions
 

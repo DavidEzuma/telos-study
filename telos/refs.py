@@ -73,6 +73,21 @@ def parse_ref(text):
     return ref
 
 
+def parse_refs(text):
+    """'John 3:16, 18; Rom 8' -> [Ref]. Bare numbers continue the previous book (and chapter, after a verse)."""
+    out = []
+    for part in filter(None, (p.strip() for p in re.split(r"[;,]", text or ""))):
+        if out and re.fullmatch(r"[\d:.\s\-–—]+", part):
+            prev, bk = out[-1], book(out[-1]["book"])
+            if not re.search(r"[:.]", part) and prev.get("verse") is not None and bk.chapters > 1:
+                part = f"{prev.get('endChapter', prev['chapter'])}:{part}"
+            part = f"{bk.name} {part}"
+        out.append(parse_ref(part))
+    if not out:
+        raise RefError("Empty reference")
+    return out
+
+
 def _validate(ref):
     bk = book(ref["book"])
 

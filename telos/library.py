@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from telos import morph
-from telos.refs import format_ref
+from telos.refs import format_ref, span
 
 
 def connect(path, user=None):
@@ -47,6 +47,14 @@ def chapter(db, bible, book, ch):
 
     return {"bible": bible, "book": book, "chapter": ch, "title": format_ref({"book": book, "chapter": ch}),
             "verses": list(verses.values()), "prev": neighbour("<", "DESC"), "next": neighbour(">", "ASC")}
+
+
+def passage(db, bible, ref, limit=None):
+    """Verses of a Ref in one bible, canonical order: [{chapter, verse, text}] (whole chapters include verse 0)."""
+    b, c, v, ec, ev = span(ref)
+    return [dict(r) for r in db.execute(
+        "SELECT chapter, verse, text FROM verses WHERE bible=? AND book=? AND chapter*1000+verse BETWEEN ? AND ? "
+        "ORDER BY chapter, verse LIMIT ?", (bible, b, c * 1000 + v, ec * 1000 + ev, limit or -1))]
 
 
 def lexicon(db, strongs):

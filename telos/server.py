@@ -1,6 +1,7 @@
 """FastAPI app: JSON API under /api (token-protected except /api/health) + the built frontend at /."""
 import re
 import secrets
+import sqlite3
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -8,7 +9,7 @@ from typing import Annotated
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from telos import guides, library, userdata
+from telos import factbook, guides, library, notes, pdfs, search, userdata
 from telos.books import BOOKS
 from telos.refs import RefError, book_matches, format_ref, parse_ref
 
@@ -22,13 +23,13 @@ def create_app(library_db, user_db, token, static_dir=None):
     @app.middleware("http")
     async def check_token(request: Request, call_next):
         p = request.url.path
-        if p.startswith("/api/") and p != "/api/health" and not secrets.compare_digest(
-                request.headers.get("x-telos-token", ""), token):
+        given = request.headers.get("x-telos-token") or request.query_params.get("t", "")  # ?t= for <iframe src>
+        if p.startswith("/api/") and p != "/api/health" and not secrets.compare_digest(given, token):
             return JSONResponse({"detail": "bad token"}, status_code=401)
         return await call_next(request)
 
     def lib():
-        db = library.connect(library_db)
+        db = library.connect(library_db, user_db)
         try:
             yield db
         finally:
@@ -85,8 +86,8 @@ def create_app(library_db, user_db, token, static_dir=None):
         try:
             return fn(*args)
         except KeyError:
-            raise HTTPException(404, "Unknown guide or section")
-        except ValueError as e:
+            raise HTTPException(404, "Not found")
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise HTTPException(400, str(e))
 
     @app.get("/api/guide/{guide}")
@@ -101,6 +102,112 @@ def create_app(library_db, user_db, token, static_dir=None):
     @app.get("/api/xrefs")
     def xrefs(db: Lib, ref: str, offset: int = Query(0, ge=0), limit: int = Query(guides.XREF_INLINE, ge=1, le=200)):
         return guide_call(lambda: guides.xrefs(db, guides.parse_key("passage", ref)["ref"], offset, limit))
+
+    # ------------------------------------------------------------ Phase 3: factbook, search, library, notes
+
+    @app.get("/api/factbook/suggest")
+    def factbook_suggest(db: Lib, q: str = ""):
+        return factbook.suggest(db, q)
+
+    @app.get("/api/factbook/{key}")
+    def factbook_report(db: Lib, key: str, lens: str | None = None):
+        return guide_call(factbook.report, db, key, lens)
+
+    @app.get("/api/factbook/{key}/section/{sid}")
+    def factbook_section(db: Lib, key: str, sid: str, offset: int = Query(0, ge=0),
+                         limit: int = Query(factbook.MORE, ge=1, le=200)):
+        return guide_call(factbook.run_section, db, key, sid, offset, limit)
+
+    @app.get("/api/search")
+    def do_search(db: Lib, q: str, kind: str = "bible", bible: str | None = None, range: str | None = None,
+                  parallel: str | None = None, offset: int = Query(0, ge=0),
+                  limit: int = Query(search.LIMIT, ge=1, le=500)):
+        return guide_call(search.search, db, kind, q, bible, range, offset, limit, parallel)
+
+    @app.get("/api/info")
+    def info(db: Lib, bible: str, ref: str, pos: int):
+        return found(guide_call(lambda: library.info(db, bible, notes.to_ref(ref), pos)))
+
+    @app.get("/api/interlinear")
+    def interlinear(db: Lib, book: int, chapter: int, bible: str = "BSB"):
+        return found(library.interlinear(db, book, chapter) if bible == "BSB" else None)
+
+    @app.get("/api/library")
+    def resources(db: Lib):
+        return library.resources(db)
+
+    @app.post("/api/library/import")
+    def import_pdf(db: Usr, body: dict = Body(...)):
+        return guide_call(pdfs.import_pdf, db, body.get("path"), body.get("title"))
+
+    @app.delete("/api/library/{bid}", status_code=204)
+    def delete_pdf(db: Usr, bid: int):
+        found(pdfs.delete_book(db, bid) or None)
+        return Response(status_code=204)
+
+    @app.get("/api/library/{bid}/page/{n}")
+    def pdf_page(db: Usr, bid: int, n: int):
+        return found(pdfs.get_page(db, bid, n)) | {"file": f"/api/library/{bid}/file#page={n}"}
+
+    @app.get("/api/library/{bid}/file")
+    def pdf_file(db: Usr, bid: int):
+        b = found(pdfs.get_book(db, bid))
+        return FileResponse(found(b["path"] if Path(b["path"]).is_file() else None), media_type="application/pdf")
+
+    def crud(path, get, create, update, delete, lister):
+        """GET list, POST, GET/PUT (merge)/DELETE by integer id for one user.sqlite record type."""
+        app.get(f"/api/{path}")(lister)
+
+        if create:
+            @app.post(f"/api/{path}")
+            def add(db: Usr, body: dict = Body(...)):
+                return guide_call(create, db, body)
+
+        @app.get(f"/api/{path}/{{rid}}")
+        def one(db: Usr, rid: int):
+            return found(get(db, rid))
+
+        @app.put(f"/api/{path}/{{rid}}")
+        def put(db: Usr, rid: int, body: dict = Body(...)):
+            return found(guide_call(update, db, rid, body))
+
+        @app.delete(f"/api/{path}/{{rid}}", status_code=204)
+        def remove(db: Usr, rid: int):
+            found(delete(db, rid) or None)
+            return Response(status_code=204)
+
+    def list_highlights(db: Usr, bible: str | None = None, book: int | None = None, chapter: int | None = None):
+        return notes.list_highlights(db, bible, book, chapter)
+
+    def list_notes(db: Usr, ref: str | None = None, notebook: int | None = None, q: str | None = None,
+                   offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1)):
+        return guide_call(notes.list_notes, db, ref, notebook, q, offset, limit)
+
+    def list_styles(db: Usr):
+        return notes.list_styles(db)
+
+    def list_notebooks(db: Usr):
+        return notes.list_notebooks(db)
+
+    def list_passage_lists(db: Usr):
+        return notes.list_passage_lists(db)
+
+    crud("highlights", notes.get_highlight, notes.create_highlight, notes.update_highlight, notes.delete_highlight,
+         list_highlights)
+    crud("highlight-styles", notes.get_style, notes.create_style, notes.update_style, notes.delete_style, list_styles)
+    crud("notes", notes.get_note, notes.create_note, notes.update_note, notes.delete_note, list_notes)
+    crud("notebooks", notes.get_notebook, notes.create_notebook, notes.update_notebook, notes.delete_notebook,
+         list_notebooks)
+    crud("passage-lists", notes.get_passage_list, None, notes.update_passage_list, notes.delete_passage_list,
+         list_passage_lists)
+
+    @app.post("/api/passage-lists")
+    def create_passage_list(db: Usr, ldb: Lib, body: dict = Body(...)):
+        """{name, items: [{ref, note}]} or {name, search: {kind, q, bible?, range?}} (save search as passage list)."""
+        if s := body.get("search"):
+            body = {**body, "items": [{"ref": r} for r in guide_call(
+                search.refs, ldb, s.get("kind", "bible"), s.get("q", ""), s.get("bible"), s.get("range"))]}
+        return guide_call(notes.create_passage_list, db, body)
 
     @app.get("/api/layouts")
     def layouts(db: Usr):

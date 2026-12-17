@@ -9,7 +9,7 @@ show it inline instead of offering More.
 import re
 from collections import Counter
 
-from telos import library, morph
+from telos import library, morph, notes, pdfs
 from telos.books import book
 from telos.refs import RefError, format_ref, make_ref, parse_ref, span
 
@@ -89,8 +89,7 @@ def describe(db, guide, key):
                          for s in map(SECTIONS.get, ids) if set(s["needs"]) <= tables]}
 
 
-def _has(db, table):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone() is not None
+_has = library.has
 
 
 def run(db, guide, sid, key, offset=0, limit=None):
@@ -217,10 +216,25 @@ def entities(db, k, offset, limit):
                   "verseCount": r["verse_count"]} for r in rows], offset, limit)
 
 
+EMPTY = {"items": [], "total": 0, "more": False}
+
+
 @section("notes", "Your Notes", "passage")
+def your_notes(db, k, offset, limit):
+    """User notes with an anchor overlapping the key, newest first (needs user.sqlite attached)."""
+    if not _has(db, "notes"):
+        return EMPTY
+    return page(notes.list_notes(db, k["ref"]), offset, limit)
+
+
 @section("library", "Your Library", "passage")
-def placeholder(db, k, offset, limit):  # ponytail: empty until Phase 3 notes / PDF library exist
-    return {"items": [], "total": 0, "more": False}
+def your_library(db, k, offset, limit):
+    """Pages of imported PDFs citing the key, most citations of it first, with an excerpt at the first citation."""
+    if not _has(db, "ref_index"):
+        return EMPTY
+    res = page(pdfs.citing(db, k["book"], k["lo"], k["hi"]), offset, limit)
+    pdfs.fill(db, res["items"])
+    return res
 
 
 # ---------------------------------------------------------------- Bible Word Study

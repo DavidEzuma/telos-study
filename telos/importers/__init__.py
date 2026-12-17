@@ -1,4 +1,5 @@
-"""`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite."""
+"""`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite.
+`telos-import --index` only (re)builds the search index of an existing library."""
 import io
 import json
 import os
@@ -158,9 +159,23 @@ def build_phase2(db):
         print(name, flush=True)
         res(cid, name, "commentary", lic, attribution)
         db.executemany(f"INSERT INTO commentary VALUES ('{cid}',?,?,?,?,?)", helloao.parse(cid, fetch_helloao(cid)))
+    build_search(db)
+
+
+def build_search(db):
+    """Phase 3: FTS5 index over every bible's verses (Bible search). Rebuilt from scratch."""
+    print("search index", flush=True)
+    db.executescript("DROP TABLE IF EXISTS verses_fts; CREATE VIRTUAL TABLE verses_fts USING fts5(text, "
+                     "bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED, "
+                     "tokenize='unicode61 remove_diacritics 2');")
+    db.execute("INSERT INTO verses_fts SELECT text, bible, book, chapter, verse FROM verses ORDER BY book, chapter, verse")
 
 
 def main():
+    if "--index" in sys.argv:  # add/refresh the Phase 3 search index of an existing library in place
+        with sqlite3.connect(LIBRARY_DB) as db:
+            build_search(db)
+        return 0
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
     tmp = LIBRARY_DB.with_suffix(".building")
     tmp.unlink(missing_ok=True)

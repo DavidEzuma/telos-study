@@ -3,13 +3,23 @@ import re
 import sqlite3
 from pathlib import Path
 
+from telos import morph
 from telos.refs import format_ref
 
 
-def connect(path):
+def connect(path, user=None):
+    """Read-only; with user, user.sqlite is attached read-only as `u` (its table names never clash with ours,
+    so guide/factbook/search queries reach notes and PDFs unqualified)."""
     db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
     db.row_factory = sqlite3.Row
+    if user:
+        db.execute("ATTACH DATABASE ? AS u", (Path(user).resolve().as_uri() + "?mode=ro",))
     return db
+
+
+def has(db, table):
+    """Table present in library.sqlite or the attached user.sqlite."""
+    return db.execute("SELECT 1 FROM pragma_table_list WHERE name = ?", (table,)).fetchone() is not None
 
 
 def bibles(db):
@@ -49,3 +59,90 @@ def lexicon(db, strongs):
                     (base + m[3], base, base + m[3])).fetchone()
          or db.execute("SELECT * FROM lexicon WHERE strongs LIKE ? ORDER BY strongs LIMIT 1", (base + "%",)).fetchone())
     return dict(r) if r else None
+
+
+def resources(db):
+    """Everything in the library: bibles, commentaries and (when user.sqlite is attached) imported PDFs."""
+    out = [{"id": b["id"], "kind": "bible", "title": b["name"], "language": b["language"], "hasTokens": b["hasTokens"]}
+           for b in bibles(db)]
+    if has(db, "resources"):
+        out += [{"id": r["id"], "kind": "commentary", "title": r["name"], "license": r["license"],
+                 "attribution": r["attribution"]} for r in db.execute("SELECT * FROM resources WHERE kind='commentary'")]
+    if has(db, "pdf_books"):
+        out += [{**dict(r), "kind": "pdf"} for r in db.execute("SELECT * FROM pdf_books ORDER BY title COLLATE NOCASE")]
+    return out
+
+
+def _align(words, toks):
+    """Pair each BSB word (English order) with the next unused original token of the same base Strong's.
+    ponytail: BSB rows keep only English order, so a lemma repeated in a verse pairs by occurrence order."""
+    queues = {}
+    for t in toks:
+        queues.setdefault((t["strongs"] or "")[:5], []).append(t)
+    pairs = []
+    for w in words:
+        q = queues.get(w["strongs"])
+        pairs.append((w, q.pop(0) if q else None))
+    return pairs
+
+
+def _verse_words(db, b, c, v=None):
+    """(bsb_words rows, original-language token rows) of a chapter, or one verse."""
+    orig = "TAHOT" if b <= 39 else "TAGNT"
+    where, args = "book=? AND chapter=?" + (" AND verse=?" if v is not None else ""), (b, c, *(() if v is None else (v,)))
+    words = db.execute(f"SELECT * FROM bsb_words WHERE {where} ORDER BY verse, pos", args).fetchall()
+    toks = db.execute(f"SELECT * FROM tokens WHERE bible=? AND {where} ORDER BY verse, pos", (orig, *args)).fetchall()
+    return words, toks
+
+
+def _tok(t):
+    return t and {"pos": t["pos"], "surface": t["surface"], "lemma": t["lemma"], "strongs": t["strongs"],
+                  "morph": t["morph"], "label": morph.label(t["morph"], t["bible"] == "TAHOT"), "gloss": t["gloss"]}
+
+
+def info(db, bible, ref, pos):
+    """Everything about one hovered word. Token bibles: pos = token pos. English bibles: pos = BSB word pos
+    (from /api/interlinear). None if the word is unknown."""
+    b, c, v = ref["book"], ref["chapter"], ref.get("verse") or 1
+    words, toks = _verse_words(db, b, c, v)
+    pairs = _align(words, toks)
+    tokbible = db.execute("SELECT has_tokens FROM bibles WHERE id=?", (bible,)).fetchone()
+    if tokbible and tokbible[0]:
+        t = db.execute("SELECT * FROM tokens WHERE bible=? AND book=? AND chapter=? AND verse=? AND pos=?",
+                       (bible, b, c, v, pos)).fetchone()
+        w = next((w for w, pt in pairs if pt and t and pt["pos"] == t["pos"] and pt["bible"] == bible), None)
+    else:
+        w = next((w for w in words if w["pos"] == pos), None)
+        t = next((pt for pw, pt in pairs if pw is w), None) if w else None
+    if not (t or w):
+        return None
+    strongs = t["strongs"] if t else w["strongs"]
+    vref = {"book": b, "chapter": c, "verse": v}
+    return {"bible": bible, "ref": vref, "display": format_ref(vref), "pos": pos, "token": _tok(t),
+            "english": w and w["english"], "bsbPos": w and w["pos"], "lexicon": lexicon(db, strongs) if strongs else None}
+
+
+def interlinear(db, b, c):
+    """Reverse interlinear for a BSB chapter: per verse the English words in BSB order, each aligned to its
+    Strong's/lemma/morph. None if the chapter has no BSB table rows."""
+    words, toks = _verse_words(db, b, c)
+    if not words:
+        return None
+    by_verse, lex = {}, {}
+    for t in toks:
+        by_verse.setdefault(t["verse"], []).append(t)
+    verses = {}
+    for w in words:
+        verses.setdefault(w["verse"], []).append(w)
+    texts = dict(db.execute("SELECT verse, text FROM verses WHERE bible='BSB' AND book=? AND chapter=?", (b, c)).fetchall())
+    out = []
+    for v, ws in verses.items():
+        items = []
+        for w, t in _align(ws, by_verse.get(v, [])):
+            s = t["strongs"] if t else w["strongs"]
+            if s not in lex:
+                lex[s] = lexicon(db, s) or {}
+            items.append({"pos": w["pos"], "english": w["english"], "strongs": s, "lemma": lex[s].get("lemma"),
+                          "translit": lex[s].get("translit"), "gloss": lex[s].get("gloss"), "token": _tok(t)})
+        out.append({"v": v, "text": texts.get(v), "words": items})
+    return {"bible": "BSB", "book": b, "chapter": c, "title": format_ref({"book": b, "chapter": c}), "verses": out}

@@ -39,7 +39,11 @@ telos/
   library.py            # read queries on library.sqlite
   guides.py             # guide engine: section registry, paging rule, Passage Guide + Word Study sections
   morph.py              # TAHOT/TAGNT morphology code -> readable label
-  userdata.py           # layouts, snapshots, settings in user.sqlite
+  userdata.py           # user.sqlite schema; layouts, snapshots, settings
+  notes.py              # highlight styles, highlights, notes, notebooks, passage lists (user.sqlite)
+  pdfs.py               # PDF import (pypdf): pages + FTS5 + Bible-reference index (user.sqlite)
+  search.py             # Bible (FTS5) / Morph (tokens) / Books (PDF FTS5) search
+  factbook.py           # Factbook: entity keys, suggest, lens-filtered section reports
   importers/            # download + build library.sqlite (ebible, bsb, stepbible, openbible, helloao,
                         #   theographic, parallels; __init__.py:main)
 tests/                  # pytest
@@ -82,7 +86,24 @@ parallels(set_id, resource, label, book, chapter, verse, end_chapter, end_verse)
 entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT)  -- person|place|event; data = Theographic fields JSON (link fields hold entity ids) for the Phase 3 Factbook
 entity_verses(entity, book, chapter, verse)
 bsb_words(book, chapter, verse, pos, strongs, english)                  -- strongs = base number (H0430, G0026)
+-- Phase 3 (`telos-import --index` adds/rebuilds it in an existing library)
+verses_fts USING fts5(text, bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED)  -- unicode61, diacritics folded
 ```
+
+### user.sqlite schema (Phase 3 additions; full DDL in `userdata.SCHEMA`)
+
+```sql
+highlight_styles(id, name, color, kind background|underline|text, shortcut, palette DEFAULT 'Default')  -- 7 seeded
+notebooks(id, name, palette, created, updated)          -- palette: highlights in that palette auto-file here
+highlights(id, style → styles ON DELETE CASCADE, notebook → notebooks ON DELETE SET NULL,
+           bible NULL = canonical, book, start, end, start_word, end_word, created, updated)
+notes(id, title, body (markdown), notebook, anchors JSON [[bible|null, book, start, end], ...], created, updated)
+passage_lists(id, name, items JSON [{ref, display, note}], created, updated)
+pdf_books(id, title, path, pages, added); pdf_page(book, page, text); pdf_fts (fts5, external content = pdf_page)
+ref_index(resource → pdf_books.id, page, book, chapter, verse_start, verse_end, pos)  -- one row per citation per chapter
+```
+The library connection attaches user.sqlite read-only as `u`; table names never clash, so guides/factbook/search
+query notes and PDFs unqualified (writes always go through the user connection).
 Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-specific differences (e.g. Hebrew Psalm titles, Malachi 4) are mapped in the importer and noted in comments.
 
 ## HTTP API (all JSON, prefix `/api`, header `X-Telos-Token: <token>` required except `/api/health`)
@@ -99,6 +120,23 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `GET /api/guide/{guide}?key=...` | `{guide, key, title, sections: [{id, title, limit}]}` — ordered sections whose data is present. `guide`: `passage` (key = reference, e.g. `John 3:16-18`) or `word` (key = Strong's, `G26`, `H157`, `H2617A`). Bad key → 400, unknown guide → 404 |
 | `GET /api/guide/{guide}/section/{id}?key=...&offset=0&limit=` | `{id, title, offset, limit, items, total, more, ...extra}` (see Guide engine). Unknown section → 404 |
 | `GET /api/xrefs?ref=...&offset=0&limit=5` | `{items: [{ref, display, votes, text}], total, more}` — all cross references of a ref (targets merged across its verses, votes summed); backs "More" inside a Cross References group |
+| `GET /api/factbook/suggest?q=` | `[{key, kind: person\|place\|event\|book\|lemma, name, detail, verseCount?}]` — people/places/events by name (exact first, then most verses), books, lemmas (Strong's, lemma, translit or gloss); max 12 |
+| `GET /api/factbook/{key}?lens=biblical\|library` | `{key (canonical), kind, name, lens, lenses: [surviving], sections: [{id, title, offset, limit: 5, items, total, more}]}` — unknown key → 404 |
+| `GET /api/factbook/{key}/section/{id}?offset=5&limit=50` | one page of one section |
+| `GET /api/search?kind=bible\|morph\|books&q=&bible=BSB,KJV&range=&parallel=KJV,WEB&offset=0&limit=50` | `{kind, q, offset, limit, items, total, more, facets}` (see Search). Bad query/range → 400, unknown kind → 404 |
+| `GET /api/passage-lists` · `POST` · `GET/PUT/DELETE /api/passage-lists/{id}` | list `[{id, name, count, updated}]`; record `{id, name, items: [{ref, display, note}], created, updated}`. POST `{name, items: [{ref, note?}]}` or `{name, search: {kind, q, bible?, range?}}` (save search as passage list: distinct verse refs, ≤ 5000) |
+| `GET /api/highlights?bible=&book=&chapter=` | highlights to paint (any overlap with the chapter; canonical ones match every bible): `[{id, style, notebook, bible, ref, display, startWord, endWord, color, kind, created, updated}]` |
+| `POST /api/highlights` · `GET/PUT/DELETE /api/highlights/{id}` | body `{style, ref, bible?, startWord?, endWord?, notebook?}` |
+| `GET/POST /api/highlight-styles` · `GET/PUT/DELETE /{id}` | `{id, name, color, kind, shortcut, palette}`; deleting a style deletes its highlights |
+| `GET /api/notes?ref=&notebook=&q=&offset=&limit=` | notes newest first; `ref` = any anchor overlapping it; `q` = title/body substring. Record `{id, title, body, notebook, anchors: [{bible, ref, display}], created, updated}` |
+| `POST /api/notes` · `GET/PUT/DELETE /api/notes/{id}` | body `{title, body, notebook?, anchors: [{ref, bible?}]}` |
+| `GET/POST /api/notebooks` · `GET/PUT/DELETE /{id}` | `{id, name, palette, created, updated}`; deleting a notebook keeps its notes/highlights (notebook → null) |
+| `GET /api/library` | `[{id, kind: bible\|commentary\|pdf, title, ...}]` — pdf rows: `{id (int), path, pages, added}` |
+| `POST /api/library/import` | body `{path, title?}` (local PDF) → `{id, kind: "pdf", title, path, pages, added, refs}`; not a readable PDF → 400 |
+| `GET /api/library/{id}/page/{n}` | `{book, title, page, pages, text, refs: [{ref, pos}], file: "/api/library/{id}/file#page=n"}` |
+| `GET /api/library/{id}/file` · `DELETE /api/library/{id}` | the original PDF (token may be `?t=` for `<iframe src>`); delete removes pages, FTS rows and citations |
+| `GET /api/info?bible=TAGNT&ref=John 3:16&pos=1` | `{bible, ref, display, pos, token: {pos, surface, lemma, strongs, morph, label, gloss}\|null, english (BSB rendering), bsbPos, lexicon}`. Token bibles: `pos` = token pos; English bibles: `pos` = BSB word `pos` from `/api/interlinear`. Unknown word → 404 |
+| `GET /api/interlinear?bible=BSB&book=43&chapter=3` | `{bible, book, chapter, title, verses: [{v, text, words: [{pos, english, strongs, lemma, translit, gloss, token: {…}\|null}]}]}` — BSB words in English order aligned to TAHOT/TAGNT tokens. Only BSB; else 404 |
 | `GET /api/layouts` | `[{name, builtin, pinned, updated}]` |
 | `GET /api/layouts/{name}` | `{name, workspace: <dockview JSON>, linkSets: {A: Ref\|null, B: ..., C: ...}}` |
 | `PUT /api/layouts/{name}` | body same shape; upsert |
@@ -126,7 +164,8 @@ No cross-key cache: the frontend asks per section, only when it is expanded.
 | passage | `parallels` | 10 sets | `{label, resource, passages: [{ref, display, inKey}]}` | `parallels` |
 | passage | `keywords` | 10 | `{strongs, lemma, translit, gloss, count, bibleCount}` — TAHOT/TAGNT lemmas in the passage, verbs/nouns/adjectives/adverbs only, lemmas occurring > 30× in the passage hidden; by count in passage, then first appearance | `tokens`, `lexicon` |
 | passage | `entities` | 10 | `{id, kind: person\|place\|event, name, slug, count, verseCount}` — by verses in the passage | `entities` |
-| passage | `notes`, `library` | 10 | always empty until Phase 3 | — |
+| passage | `notes` | 10 | user notes (see `/api/notes`) with an anchor overlapping the key, newest first | user.sqlite |
+| passage | `library` | 10 | `{book, title, page, count, excerpt}` — imported PDF pages citing the key, most citations of it first; excerpt around the first one | user.sqlite |
 | word | `definition` | 6 (first + 5) | lexicon rows for the key (a bare number returns all its disambiguations) + `excerpt` (plain text, 1000 chars) | `lexicon` |
 | word | `translation` | 11 | `{rendering, count}`; extras `occurrences`, `chart` (top 11 + "other") — BSB renderings of the base Strong's, normalised (supplied `[words]`, leading articles/prepositions/possessives dropped; no stemming) | `bsb_words` |
 | word | `books` | 66 | `{book, name, count}` canonical order; extra `occurrences` | `tokens` |
@@ -143,7 +182,60 @@ Backend details (Phase 1, additive):
 - Lexicon: exact key (`H0430G`), else base number (`G3700G` → `G3700`), else first variant (`H0430` → `H0430G`); `G25` == `G0025`. Unknown → 404.
 - Layouts: `GET /api/layouts/{name}` also returns `builtin`, `pinned`; `PUT` accepts optional `pinned` (omitted = unchanged) and keeps any extra keys (e.g. `thumbnail`). Built-ins are seeded with `workspace: null` (frontend builds them by name) and may be overwritten by `PUT`. `DELETE` of a built-in → 403, unknown → 404. Missing/bad token → 401.
 
-Token handoff: launcher opens `http://127.0.0.1:<port>/?t=<token>`; frontend stores it in `sessionStorage`, strips it from the URL, sends it on every request. Dev mode: `TELOS_TOKEN=dev`, Vite on :5173 proxies `/api` to the backend on a fixed port 8765.
+Token handoff: launcher opens `http://127.0.0.1:<port>/?t=<token>`; frontend stores it in `sessionStorage`, strips it from the URL, sends it on every request. API calls may also pass the token as `?t=<token>` (for `<iframe>`/`<img>` URLs such as `/api/library/{id}/file`). Dev mode: `TELOS_TOKEN=dev`, Vite on :5173 proxies `/api` to the backend on a fixed port 8765.
+
+## Factbook (`telos/factbook.py`, Phase 3)
+
+Keys: `person:<slug>` (`person:paul_2479`), `place:<slug>`, `event:<Theographic record id>`, `lemma:<Strong's>`
+(`lemma:G26` → canonical `lemma:G0026`), `book:<1-66>` (or a book name). person/place/event also accept the record id or a
+plain name (`person:Paul` → the Paul with most verses). Responses always carry the canonical key.
+
+| Section | Kinds | Lens | Items |
+|---|---|---|---|
+| `summary` | all | every lens | one facts item: person `{description, aliases, gender, birthYear, deathYear, birthPlace, deathPlace, verseCount}`; place `{description, featureType, aliases, latitude, longitude, partOf}`; event `{date, startDate, duration, partOf, predecessor}`; lemma = lexicon row + excerpt; book `{name, testament, chapters, verses}` |
+| `keyverses` | person, place | biblical | `{ref, display, text}` most cross-referenced (OpenBible votes) first |
+| `family` | person | biblical | entity card + `relation` (father, mother, spouse, sibling, half-sibling, child) |
+| `events` | person, place | biblical | event cards + `date`, timeline order |
+| `places` / `people` | person, event / place, event | biblical | entity cards (event locations/participants; birth/death places, people born/died there, via events) |
+| `mentions` | person, place, event | biblical | every linked verse, canonical (event: its passages) |
+| `bookpeople`, `bookplaces`, `bookevents` | book | biblical | cards + `count` of verses in the book |
+| `wordstudy` | lemma | biblical | `{guide: "word", key, section, title}` links into the Word Study |
+| `yournotes`, `yourcitations`, `yourmentions` | entities, book (+ lemma for mentions) | library | notes on the entity's verses; PDF pages citing them (`{book, title, page, count, excerpt}`); PDF pages containing the name (`{book, title, page, snippet, spans}`) |
+
+Entity card = `{key, kind, name, verseCount}`. Lens filtering (client rule, done server-side): a section shows in its
+lenses (`summary` in all); a lens survives with ≥ 2 non-empty sections; `lenses` lists survivors (one → hide the bar);
+an unavailable `lens` falls back to the first survivor. Empty sections are dropped. Paging: 5 first, More pages of 50.
+Topics (no open topic dataset yet) and passage reports are not implemented.
+
+## Search (`telos/search.py`, Phase 3)
+
+One response serves every view: `items` are hits in canonical order (books: FTS rank), `facets.byBook` drives Charts.
+- **Bible** (`verses_fts`): words are ANDed; `"exact phrase"`, `AND` / `OR` / `NOT` (uppercase), `( )`, `prefix*`.
+  Anything else is quoted, so punctuation is safe. `bible` = comma list (default: all bibles); hit
+  `{bible, ref, display, text, spans: [[start, end]]}` (match offsets for highlighting); `parallel=KJV,WEB` adds
+  `parallel: {KJV: text, …}` per hit (Aligned view); facets `byBook [{book, name, count}]`, `byBible [{bible, count}]`.
+- **Morph** (tokens; all terms must hold for one word): `G26` / `H2617A` / `strongs:G26` (bare number covers variants),
+  `lemma:ἀγάπη` or any non-Latin word, `morph:V-AAI-*` (code glob), `gloss:love`; other words match the decoded
+  morphology label as word prefixes (`noun acc`, `aorist imperative passive`). Hit = verse hit + Grid/Analysis columns
+  `{pos, surface, lemma, strongs, morph, label, gloss, english (BSB rendering)}`; spans mark the word in the verse.
+- **Books** (`pdf_fts`): Bible syntax; hit `{book, title, page, snippet, spans}`; facets `byResource [{book, title, count}]`.
+- `range` (bible/morph): `;`-separated `OT`, `NT`, a book (`Rom`), book range (`Matt-John`, `1 Cor-2 Cor`) or reference
+  (`John 3`, `Gen 1-3`, `John 3:16-4:2`).
+Not supported: NEAR/WITHIN/BEFORE, multi-word morph patterns, Logos field labels beyond the morph ones above.
+
+## Notes, highlights, notebooks (Phase 3)
+
+Anchor = `{bible?, ref}` (`ref` = Ref dict or reference string), stored as `book` + `start`/`end` = `chapter*1000+verse`
+(`refs.span`: a whole chapter starts at verse 0). `bible` null = canonical anchor, shown in every bible; set = that
+bible only. Highlights have one anchor plus optional `startWord`/`endWord` (word offsets within the first/last verse);
+notes have any number of anchors. Overlap queries (`/api/highlights?book&chapter`, `/api/notes?ref=`) match any
+intersection. A style's `palette` bound to a notebook (`notebooks.palette`) files new highlights there when no notebook
+is given. PUT merges the body over the stored record. Partial erase (splitting a highlight) is left to the client
+(update + create) for now.
+
+PDF import: pypdf (pure Python, no deps; PyMuPDF 2.x pulls onnxruntime/numpy) extracts text per page. Citations are
+found by regex (`[1-3|I-III] Book[.] c:v[-v|-c:v]`), parsed and validated by `refs.parse_ref`; chapter-only refs and
+continuations (`; 4:2`, `v. 5`) are skipped to avoid false positives. The original PDF stays where it is (path stored).
 
 ## Reference parser (`telos/refs.py`)
 

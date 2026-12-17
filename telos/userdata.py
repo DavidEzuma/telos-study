@@ -8,7 +8,32 @@ CREATE TABLE IF NOT EXISTS layouts(name TEXT PRIMARY KEY, builtin INTEGER DEFAUL
                                    updated TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT);
+-- Phase 3. Ref ranges: book + start/end = chapter*1000+verse (refs.span; whole chapter starts at verse 0).
+CREATE TABLE IF NOT EXISTS highlight_styles(id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'background' CHECK (kind IN ('background', 'underline', 'text')),
+    shortcut TEXT, palette TEXT NOT NULL DEFAULT 'Default');
+CREATE TABLE IF NOT EXISTS notebooks(id INTEGER PRIMARY KEY, name TEXT NOT NULL, palette TEXT, created TEXT, updated TEXT);
+CREATE TABLE IF NOT EXISTS highlights(id INTEGER PRIMARY KEY,
+    style INTEGER NOT NULL REFERENCES highlight_styles(id) ON DELETE CASCADE,
+    notebook INTEGER REFERENCES notebooks(id) ON DELETE SET NULL, bible TEXT, book INTEGER, start INTEGER, end INTEGER,
+    start_word INTEGER, end_word INTEGER, created TEXT, updated TEXT);
+CREATE INDEX IF NOT EXISTS highlights_ref ON highlights(book, start);
+CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT, body TEXT,
+    notebook INTEGER REFERENCES notebooks(id) ON DELETE SET NULL,
+    anchors TEXT NOT NULL DEFAULT '[]', created TEXT, updated TEXT);  -- anchors: JSON [[bible|null, book, start, end]]
+CREATE TABLE IF NOT EXISTS passage_lists(id INTEGER PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL DEFAULT '[]',
+    created TEXT, updated TEXT);  -- items: JSON [{ref, note}]
+CREATE TABLE IF NOT EXISTS pdf_books(id INTEGER PRIMARY KEY, title TEXT, path TEXT, pages INTEGER, added TEXT);
+CREATE TABLE IF NOT EXISTS pdf_page(book INTEGER, page INTEGER, text TEXT, UNIQUE(book, page));
+CREATE VIRTUAL TABLE IF NOT EXISTS pdf_fts USING fts5(text, content='pdf_page', tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS ref_index(resource INTEGER, page INTEGER, book INTEGER, chapter INTEGER,
+    verse_start INTEGER, verse_end INTEGER, pos INTEGER);  -- pos = character offset of the citation in the page text
+CREATE INDEX IF NOT EXISTS ref_index_ref ON ref_index(book, chapter);
 """
+DEFAULT_STYLES = [("Yellow", "#F4D35E", "background", "1"), ("Green", "#A8D5A2", "background", "2"),
+                  ("Blue", "#9CC3E6", "background", "3"), ("Pink", "#F2A7C3", "background", "4"),
+                  ("Orange", "#F6B26B", "background", "5"), ("Red underline", "#C0392B", "underline", "6"),
+                  ("Bold red text", "#B03A2E", "text", "7")]
 # Built-ins are placeholders: workspace null -> the frontend constructs them by name (and may PUT over them).
 BUILTINS = ["Single Bible", "Two Bibles side by side", "Bible + Original", "Study (Bible + guide area)",
             "Three columns", "Reading focus"]
@@ -24,6 +49,7 @@ def now():
 def connect(path):
     db = sqlite3.connect(path, check_same_thread=False)  # FastAPI may run deps and endpoint on different threads
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
     return db
 
 
@@ -32,6 +58,8 @@ def init(path):
         db.executescript(SCHEMA)
         db.executemany("INSERT OR IGNORE INTO layouts(name, builtin, updated, data) VALUES (?, 1, ?, ?)",
                        [(n, now(), json.dumps({"workspace": None, "linkSets": EMPTY_LINKS})) for n in BUILTINS])
+        if not db.execute("SELECT 1 FROM highlight_styles").fetchone():
+            db.executemany("INSERT INTO highlight_styles(name, color, kind, shortcut) VALUES (?,?,?,?)", DEFAULT_STYLES)
     db.close()
 
 

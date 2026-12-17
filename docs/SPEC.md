@@ -90,8 +90,9 @@ parallels(set_id, resource, label, book, chapter, verse, end_chapter, end_verse)
 entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT)  -- person|place|event; data = Theographic fields JSON (link fields hold entity ids) for the Phase 3 Factbook
 entity_verses(entity, book, chapter, verse)
 bsb_words(book, chapter, verse, pos, strongs, english)                  -- strongs = base number (H0430, G0026)
--- Phase 3 (`telos-import --index` adds/rebuilds it in an existing library)
+-- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library)
 verses_fts USING fts5(text, bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED)  -- unicode61, diacritics folded
+bsb_english(word, strongs, n, PRIMARY KEY(word, strongs))               -- lowercased words of bsb_words.english -> rendering count
 ```
 
 ### user.sqlite schema (Phase 3 additions; full DDL in `userdata.SCHEMA`)
@@ -122,8 +123,9 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `GET /api/bibles` | `[{id, name, language, hasTokens}]` |
 | `GET /api/books` | `[{num, osis, name, abbr, chapters}]` |
 | `GET /api/parse?q=jn 3:16` | `{ok: true, ref: Ref, display: "John 3:16"}` or `{ok: false, error}` |
-| `GET /api/suggest?q=...` | `[{kind: "reference"\|"bible"\|"layout"\|"command", label, detail, action}]` — references first, then bibles/layouts/commands; max 12 |
+| `GET /api/suggest?q=...` | `[{kind: "reference"\|"bible"\|"layout"\|"command"\|"word", label, detail, action}]` — references first, then commands, words, bibles, layouts; max 12. Up to 3 `word` items (`action: {type: "wordstudy", strongs}`, from `/api/lexicon/search`) for `word <english>`, a Strong's number, or a lone English word (≥3 letters) that is not a book name |
 | `GET /api/chapter?bible=BSB&book=43&chapter=3` | `{bible, book, chapter, title: "John 3", verses: [{v, text, tokens?: [{surface, lemma, strongs, morph, gloss}]}], prev: {book, chapter}\|null, next: ...}` |
+| `GET /api/lexicon/search?q=love&limit=10` | `[{strongs, lemma, translit, gloss, count, testament: "OT"\|"NT"}]` — English word → base Strong's across the whole Bible, ranked by how often BSB renders it with q (or q+s/es/d/ed, y→ies/ied; no -ing), then lexicon gloss match, then `count` (total BSB occurrences). lemma/gloss from the first non-name sense, preferring a gloss matching q. A Strong's number (`G26`) returns that entry. limit 1–50. Needs `bsb_english` (`telos-import --index`) |
 | `GET /api/lexicon/{strongs}` | `{strongs, lemma, translit, gloss, definition}` |
 | `GET /api/guide/{guide}?key=...` | `{guide, key, title, sections: [{id, title, limit}]}` — ordered sections whose data is present. `guide`: `passage` (key = reference, e.g. `John 3:16-18`) or `word` (key = Strong's, `G26`, `H157`, `H2617A`). Bad key → 400, unknown guide → 404 |
 | `GET /api/guide/{guide}/section/{id}?key=...&offset=0&limit=` | `{id, title, offset, limit, items, total, more, ...extra}` (see Guide engine). Unknown section → 404 |

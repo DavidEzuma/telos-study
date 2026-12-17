@@ -72,11 +72,16 @@ def create_app(library_db, user_db, token, static_dir=None):
 
     @app.get("/api/suggest")
     def suggest(db: Lib, udb: Usr, q: str = ""):
-        return suggestions(q, library.bibles(db), [l["name"] for l in userdata.list_layouts(udb)])
+        return suggestions(q, library.bibles(db), [l["name"] for l in userdata.list_layouts(udb)],
+                           lambda w: library.lexicon_search(db, w, 3))
 
     @app.get("/api/chapter")
     def chapter(db: Lib, bible: str, book: int, chapter: int):
         return found(library.chapter(db, bible, book, chapter))
+
+    @app.get("/api/lexicon/search")  # before /{strongs}
+    def lexicon_search(db: Lib, q: str = "", limit: int = Query(10, ge=1, le=50)):
+        return library.lexicon_search(db, q, limit)
 
     @app.get("/api/lexicon/{strongs}")
     def lexicon(db: Lib, strongs: str):
@@ -371,8 +376,9 @@ def _ref_item(ref, detail="Go to reference"):
     return {"kind": "reference", "label": format_ref(ref), "detail": detail, "action": {"type": "goto", "ref": ref}}
 
 
-def suggestions(q, bibles, layouts):
-    """References first (exact parse, else book-prefix completions), then commands, bibles, layouts."""
+def suggestions(q, bibles, layouts, lookup=lambda w: []):
+    """References first (exact parse, else book-prefix completions), then commands, word studies, bibles, layouts.
+    lookup(english or Strong's) -> lexicon_search rows; used for 'word <english>', a lone word or a Strong's number."""
     q = q.strip()
     if not q:
         return []
@@ -407,6 +413,12 @@ def suggestions(q, bibles, layouts):
                 if b["id"].lower().startswith(bid) and not rest:
                     out.append({"kind": "command", "label": f"open {b['id']} …", "detail": f"Open {b['name']}",
                                 "action": {"type": "complete", "text": f"open {b['id']} "}})
+
+    m = re.fullmatch(r"(?:word\s+)?([a-z]{3,}|[hg]\d{1,4}[a-z]?)", low)
+    if m and m[1] != "word" and (low.startswith("word") or not out):  # a book name isn't an English word
+        out += [{"kind": "word", "label": f"{w['strongs']} {w['lemma'] or ''}".strip(),
+                 "detail": f"Word study · {w['translit'] or ''} “{w['gloss'] or ''}” · {w['count']}×",
+                 "action": {"type": "wordstudy", "strongs": w["strongs"]}} for w in lookup(m[1])]
 
     out += [{"kind": "bible", "label": b["id"], "detail": b["name"], "action": {"type": "open", "bible": b["id"]}}
             for b in bibles if low in b["id"].lower() or low in b["name"].lower()]

@@ -1,8 +1,9 @@
 """`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite.
-`telos-import --index` only (re)builds the search index of an existing library."""
+`telos-import --index` only (re)builds the search + English word indexes of an existing library."""
 import io
 import json
 import os
+import re
 import sqlite3
 import sys
 import urllib.parse
@@ -169,6 +170,19 @@ def build_search(db):
                      "bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED, "
                      "tokenize='unicode61 remove_diacritics 2');")
     db.execute("INSERT INTO verses_fts SELECT text, bible, book, chapter, verse FROM verses ORDER BY book, chapter, verse")
+    build_word_index(db)
+
+
+def build_word_index(db):
+    """English word -> Strong's index from the BSB interlinear (`/api/lexicon/search`). Rebuilt from scratch."""
+    print("english word index", flush=True)
+    db.executescript("DROP TABLE IF EXISTS bsb_english; CREATE TABLE bsb_english(word TEXT, strongs TEXT, n INTEGER, "
+                     "PRIMARY KEY(word, strongs)) WITHOUT ROWID;")
+    counts = {}
+    for s, eng, n in db.execute("SELECT strongs, english, count(*) FROM bsb_words GROUP BY strongs, english"):
+        for w in set(re.findall(r"[a-z]+", eng.lower())):
+            counts[w, s] = counts.get((w, s), 0) + n
+    db.executemany("INSERT INTO bsb_english VALUES (?,?,?)", ((w, s, n) for (w, s), n in counts.items()))
 
 
 def main():

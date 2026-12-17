@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from telos.importers import SCHEMA
+from telos.importers import SCHEMA, build_word_index
 from telos.server import create_app
 
 H = {"X-Telos-Token": "t0k"}
@@ -28,7 +28,19 @@ def client(tmp_path):
     db.executemany("INSERT INTO lexicon VALUES (?,?,?,?,?)", [
         ("G0025", "ἀγαπάω", "agapaō", "to love", "def"),
         ("H0430G", "אֱלֹהִים", "e.lo.him", "God", "def"),
+        ("G0026", "ἀγάπη", "agapē", "love", "def"),
+        ("H2617A", "חֶ֫סֶד", "che.sed", "kindness", "def"), ("H2617B", "חֶ֫סֶד", "che.sed", "shame", "def"),
+        ("H7462A", "בֵּית־עֵ֫קֶד הָרֹעִים", "bet-e.qed ha.ro.im", "House of Shepherds", "def"),
+        ("H7462B", "רָעָה", "ra.ah", "to pasture", "def"),
+        ("G5360", "φιλαδελφία", "philadelphia", "brotherly love", "def"),
     ])
+    db.executemany("INSERT INTO bsb_words VALUES (?,?,?,?,?,?)", [
+        (43, 3, 16, 1, "G0025", "loved"), (43, 13, 34, 1, "G0025", "love"), (43, 13, 35, 1, "G0026", "love"),
+        (1, 21, 23, 1, "H2617", "kindness"), (19, 23, 6, 1, "H2617", "loving devotion"),
+        (19, 136, 1, 1, "H2617", "loving devotion"), (19, 23, 1, 1, "H7462", "shepherd"),
+        (1, 4, 2, 1, "H7462", "shepherds"),
+    ])
+    build_word_index(db)
     db.commit()
     db.close()
     static = tmp_path / "dist"
@@ -111,6 +123,32 @@ def test_layouts(client):
     assert client.delete("/api/layouts/Mine", headers=H).status_code == 204
     assert client.delete("/api/layouts/Mine", headers=H).status_code == 404
     assert client.get("/api/layouts/Mine", headers=H).status_code == 404
+
+
+def test_lexicon_search(client):
+    s = get(client, "/api/lexicon/search?q=Love")
+    # BSB renderings first (G0025: loved+love = 2, G0026: 1), then gloss-only matches; -ing idioms don't count
+    assert [x["strongs"] for x in s] == ["G0025", "G0026", "G5360"]
+    assert s[0] == {"strongs": "G0025", "lemma": "ἀγαπάω", "translit": "agapaō", "gloss": "to love",
+                    "count": 2, "testament": "NT"}
+    k = get(client, "/api/lexicon/search?q=kindness")
+    assert k == [{"strongs": "H2617", "lemma": "חֶ֫סֶד", "translit": "che.sed", "gloss": "kindness",
+                  "count": 3, "testament": "OT"}]
+    sh = get(client, "/api/lexicon/search?q=shepherd")[0]  # proper-name sense skipped for display
+    assert (sh["strongs"], sh["gloss"], sh["count"]) == ("H7462", "to pasture", 2)
+    assert [x["strongs"] for x in get(client, "/api/lexicon/search?q=love&limit=1")] == ["G0025"]
+    assert get(client, "/api/lexicon/search?q=g26")[0]["strongs"] == "G0026"
+    assert get(client, "/api/lexicon/search?q=zzz") == get(client, "/api/lexicon/search?q=") == []
+    assert get(client, "/api/lexicon/G26")["gloss"] == "love"  # /{strongs} route still reachable
+
+
+def test_suggest_words(client):
+    s = get(client, "/api/suggest?q=love")
+    assert [x["kind"] for x in s] == ["word"] * 3
+    assert s[0]["action"] == {"type": "wordstudy", "strongs": "G0025"}
+    assert get(client, "/api/suggest?q=word shepherd")[0]["action"] == {"type": "wordstudy", "strongs": "H7462"}
+    assert get(client, "/api/suggest?q=H2617")[0]["label"].startswith("H2617")
+    assert "word" not in [x["kind"] for x in get(client, "/api/suggest?q=john")]  # book names stay references
 
 
 def test_snapshots_keep_10(client):

@@ -69,6 +69,53 @@ def lexicon(db, strongs):
     return dict(r) if r else None
 
 
+def _forms(w):
+    """w plus simple inflections: love -> loves, loved; mercy -> mercies. No -ing: BSB's idiom "loving devotion"
+    (H2617) would otherwise outrank every real "love" word."""
+    f = {w, w + "s", w + "es", w + "d", w + "ed"}
+    if w.endswith("y"):
+        f |= {w[:-1] + "ies", w[:-1] + "ied"}
+    return f
+
+
+def lexicon_search(db, q, limit=10):
+    """English word -> Strong's: ranked by how often BSB renders the number with q (or an inflection),
+    then by lexicon gloss match, then total BSB occurrences. A Strong's number (G26) returns that entry.
+    Base numbers (H2617); lemma/gloss from the first non-name sense, preferring one whose gloss matches q."""
+    w = q.strip().lower()
+    m = re.fullmatch(r"([hg])0*(\d{1,4})[a-z]?", w)
+    if m:
+        hits, glossed, match = {f"{m[1].upper()}{int(m[2]):04d}": 0}, set(), lambda g: False
+    elif w:
+        forms = _forms(w)
+        gloss_re = re.compile(r"\b(" + "|".join(map(re.escape, forms)) + r")\b")
+        match = lambda g: bool(gloss_re.search(g.lower()))
+        hits = {}  # base strongs -> BSB renderings matching q
+        if re.fullmatch(r"[a-z]+", w) and has(db, "bsb_english"):
+            hits = dict(db.execute(f"SELECT strongs, sum(n) FROM bsb_english WHERE word IN "
+                                   f"({','.join('?' * len(forms))}) GROUP BY strongs", list(forms)))
+        stem = w[:-1] if len(w) > 3 and w[-1] in "ey" else w
+        glossed = {s[:5] for s, g in db.execute("SELECT strongs, gloss FROM lexicon WHERE gloss LIKE ?", (f"%{stem}%",))
+                   if match(g)}
+        for s in glossed:
+            hits.setdefault(s, 0)
+    else:
+        return []
+    # ponytail: candidates capped before the per-number lookups; common words ("the") stay fast
+    cands = sorted(hits, key=lambda s: (-hits[s], s not in glossed))[:limit * 3]
+    out = []
+    for s in cands:
+        rows = db.execute("SELECT * FROM lexicon WHERE strongs >= ? AND strongs < ?", (s, s + "~")).fetchall()
+        best = min(rows, key=lambda r: (r["gloss"][:1].isupper(), not match(r["gloss"]), r["strongs"]), default=None)
+        if not best and not hits[s]:
+            continue
+        count = db.execute("SELECT count(*) FROM bsb_words WHERE strongs = ?", (s,)).fetchone()[0]
+        out.append({"strongs": s, "lemma": best and best["lemma"], "translit": best and best["translit"],
+                    "gloss": best and best["gloss"], "count": count, "testament": "OT" if s[0] == "H" else "NT"})
+    out.sort(key=lambda r: (-hits[r["strongs"]], r["strongs"] not in glossed, -r["count"]))
+    return out[:limit]
+
+
 def resources(db):
     """Everything in the library: bibles, commentaries and (when user.sqlite is attached) imported PDFs."""
     out = [{"id": b["id"], "kind": "bible", "title": b["name"], "language": b["language"], "hasTokens": b["hasTokens"]}

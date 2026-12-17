@@ -1,7 +1,7 @@
 // Left rail (narrow / wide) and its origin-aware flyouts: Bibles, Layouts, Settings.
 import {
-  BookMarked, BookOpen, Compass, Home, Info, Languages, LayoutGrid, Library, ListOrdered, PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Search,
-  Settings as SettingsIcon, StickyNote, TextSearch, Trash2,
+  BookMarked, BookOpen, CalendarCheck, Compass, Copy, GitCompareArrows, Home, Info, Languages, LayoutGrid, Library, ListOrdered, PanelLeftClose,
+  PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Sparkles, StickyNote, TextSearch, Trash2,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { usingMock } from '../api/client'
@@ -13,7 +13,8 @@ import { LiquidHeart } from '../ui/effects'
 import { GlideIndicator } from '../ui/GlideIndicator'
 import { Popover } from '../ui/Popover'
 import {
-  currentRef, deleteLayout, loadLayout, openBible, openGuide, openHome, openTool, renameLayout, restoreLast, saveLayout, togglePin,
+  currentRef, deleteLayout, loadLayout, openAssistant, openBible, openCompare, openCopy, openGuide, openHome, openTool, renameLayout, restoreLast,
+  saveLayout, togglePin,
 } from '../workspace'
 
 const ITEMS = [
@@ -28,13 +29,19 @@ const ITEMS = [
   { id: 'notes', icon: StickyNote, label: 'Notes' },
   { id: 'passageList', icon: ListOrdered, label: 'Passage Lists' },
   { id: 'library', icon: Library, label: 'Library' },
+  { id: 'plans', icon: CalendarCheck, label: 'Reading Plans', hint: 'Ctrl+Shift+L' },
+  { id: 'compare', icon: GitCompareArrows, label: 'Compare', hint: 'Ctrl+Shift+E' },
+  { id: 'copy', icon: Copy, label: 'Copy Verses', hint: 'Ctrl+Shift+C' },
+  { id: 'assistant', icon: Sparkles, label: 'Assistant', hint: 'Ctrl+Shift+A' },
 ]
 // rail item lit for the active panel kind
 const KIND_ITEM: Record<string, string> = {
   home: 'home', bible: 'bibles', passageGuide: 'guides', wordStudy: 'guides', search: 'search', factbook: 'factbook', info: 'info',
-  notes: 'notes', passageList: 'passageList', library: 'library', book: 'library',
+  notes: 'notes', passageList: 'passageList', library: 'library', book: 'library', plans: 'plans', compare: 'compare', copy: 'copy',
+  assistant: 'assistant',
 }
-const TOOLS = new Set(['search', 'factbook', 'info', 'notes', 'passageList', 'library'])
+const TOOLS = new Set(['search', 'factbook', 'info', 'notes', 'passageList', 'library', 'plans'])
+const OPENERS: Record<string, () => void> = { compare: () => openCompare(), copy: () => openCopy(), assistant: () => openAssistant() }
 
 export function Rail() {
   const wide = useStore((s) => s.settings.railWide)
@@ -47,6 +54,7 @@ export function Rail() {
     if (id === 'home') { setFlyout(null); openHome() }
     else if (id === 'go') openGo()
     else if (TOOLS.has(id)) { setFlyout(null); openTool(id as PanelKind) }
+    else if (OPENERS[id]) { setFlyout(null); OPENERS[id]() }
     else setFlyout(flyout === id ? null : (id as Flyout))
   }
   const item = (it: { id: string; icon: typeof Home; label: string; hint?: string }) => (
@@ -205,7 +213,7 @@ function SettingsFlyout() {
       </div>
       <div className="menu-title">Highlight styles</div>
       <StyleManager />
-      <p className="muted small pad">Telos Study · Phase 3{usingMock ? ' · mock data' : ''}</p>
+      <p className="muted small pad">Telos Study · Phase 5{usingMock ? ' · mock data' : ''}</p>
     </div>
   )
 }

@@ -8,7 +8,10 @@ import type { Suggestion } from '../types'
 import { ExpandingSearch, Handoff, SkeletonLines } from '../ui/effects'
 import { getDock, GUIDE_COMMAND, isToolCommand, loadLayout, runCommand, runSuggestion } from '../workspace'
 
-const EXAMPLES = ['John 3:16', 'Rom 8', 'open KJV Gen 1', 'guide Ps 23', 'word G26', 'search grace', 'fb Paul', 'notes']
+const EXAMPLES = [
+  'John 3:16', 'Rom 8', 'open KJV Gen 1', 'guide Ps 23', 'word G26', 'search grace', 'fb Paul', 'notes',
+  'plans', 'compare Rom 1:24', 'copy Ps 23:1-3', 'ask Who was Melchizedek?',
+]
 const GROUPS = { reference: 'Passages', bible: 'Bibles', layout: 'Layouts', command: 'Commands', word: 'Word Study' }
 const ICONS = { reference: BookOpen, bible: Library, layout: LayoutGrid, command: Command, word: Languages }
 

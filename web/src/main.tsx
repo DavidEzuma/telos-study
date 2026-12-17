@@ -8,6 +8,7 @@ import './styles/app.css'
 import './styles/dock.css'
 import './styles/guide.css'
 import './styles/phase3.css'
+import './styles/phase45.css'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 

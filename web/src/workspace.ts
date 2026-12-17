@@ -2,7 +2,7 @@
 import type { AddPanelPositionOptions, DockviewApi, DockviewGroupPanel, IDockviewPanel, SerializedDockview } from 'dockview-react'
 import { api } from './api/client'
 import { byRecency, DEFAULT_LINK, join, publish, suppress, track, type Location } from './linking'
-import { get, isHebrew, set, setSettings } from './store'
+import { get, isHebrew, refKey, set, setSettings } from './store'
 import type { GuideKind, Layout, LayoutMeta, LinkMode, LinkSet, PanelKind, PanelParams, Ref, SearchState, Suggestion, WordKey } from './types'
 
 let dock: DockviewApi
@@ -13,6 +13,7 @@ const uid = () => Math.random().toString(36).slice(2, 10)
 const TITLES: Record<PanelKind, string> = {
   bible: 'Bible', home: 'Home', newtab: 'New tab', passageGuide: 'Passage Guide', wordStudy: 'Word Study',
   factbook: 'Factbook', search: 'Search', notes: 'Notes', library: 'Library', book: 'Book', info: 'Information', passageList: 'Passage Lists',
+  plans: 'Reading Plans', compare: 'Text Comparison', copy: 'Copy Verses', assistant: 'Assistant',
 }
 const DEFAULT_REF: Ref = { book: 43, chapter: 1 }
 
@@ -29,6 +30,8 @@ export const setRef = (ls: LinkSet): Ref | null =>
 export function setLocation(panel: IDockviewPanel, loc: Location, reason: 'nav' | 'select' = 'nav') {
   panel.api.updateParameters({ ...paramsOf(panel), ...loc })
   publish(panel.id, reason)
+  // Home's "Continue reading": where link set A last went (setSettings debounces the PUT)
+  if (loc.ref && paramsOf(panel).linkSet === 'A') setSettings({ lastRef: loc.ref })
 }
 
 function plainBible(i: number): string {
@@ -108,6 +111,24 @@ export const openSearch = (search?: Partial<SearchState>) => {
   return openTool('search', search ? { search: { ...prev, ...search } } : {})
 }
 export const openBook = (pdf: number, page = 1) => openTool('book', { pdf, page })
+export const openPlans = (plan?: number | 'new') => openTool('plans', plan ? { plan } : {})
+/** Text Comparison at a reference (else it keeps its own / pulls from link set A). */
+export function openCompare(ref?: Ref) {
+  const fresh = !byRecency().some((p) => p.api.component === 'compare')
+  const p = openTool('compare', ref ? { ref } : fresh ? { ref: currentRef() } : {})
+  if (ref) suppress(p.id)
+  return p
+}
+/** Copy Verses / Visual Copy for a reference list (default: the current reference). */
+export function openCopy(copy: Partial<NonNullable<PanelParams['copy']>> = {}) {
+  const bible = byRecency().map((p) => (p.api.component === 'bible' ? paramsOf(p).bible : undefined)).find(Boolean)
+  return openTool('copy', { copy: { ref: refKey(currentRef()), ...(bible && !get().bibles.find((b) => b.id === bible)?.hasTokens ? { bible } : {}), ...copy } })
+}
+/** Assistant; `ask` prefills the composer. */
+export function openAssistant(ask?: string) {
+  const fresh = !byRecency().some((p) => p.api.component === 'assistant')
+  return openTool('assistant', { ...(ask ? { ask } : {}), ...(fresh ? { ref: currentRef() } : {}) })
+}
 
 /** Ctrl+Shift+R: reverse interlinear on the active BSB panel (else the most recent one). */
 export function toggleInterlinear() {
@@ -179,7 +200,9 @@ export async function resolveWord(text: string): Promise<WordKey | null> {
 
 // ---- layouts -------------------------------------------------------------
 
-export const BUILTINS = ['Single Bible', 'Two Bibles side by side', 'Bible + Original', 'Study (Bible + guide area)', 'Three columns', 'Reading focus', 'Research']
+export const BUILTINS = [
+  'Single Bible', 'Two Bibles side by side', 'Bible + Original', 'Study (Bible + guide area)', 'Three columns', 'Reading focus', 'Research', 'Devotional',
+]
 export const DEFAULT_LAYOUT = BUILTINS[3]
 
 /** Built-in layouts are constructed here by name (keyword match, so backend naming can vary). */
@@ -211,6 +234,10 @@ export function buildBuiltin(name: string) {
     addPanel('factbook', {}, { referencePanel: search, direction: 'below' })
     first.api.setSize({ width: dock.width * 0.5, height: dock.height * 0.64 })
     search.api.setSize({ height: dock.height * 0.5 })
+  } else if (n.includes('devotional')) {
+    // Home | Bible | Reading plan: today's reading opens in the Bible beside it
+    addPanel('home', {}, { referencePanel: first, direction: 'left' }).api.setSize({ width: dock.width * 0.34 })
+    addPanel('plans', {}, { referencePanel: first, direction: 'right' }).api.setSize({ width: dock.width * 0.28 })
   }
   first.api.setActive()
 }
@@ -326,6 +353,16 @@ export async function runCommand(text: string, panelId?: string): Promise<boolea
       const hit = (await api.factbookSuggest(arg))[0]
       return !!hit && (openFactbook(hit.key), true)
     }
+    if (c === 'ask' || c === 'assistant') return openAssistant(arg || undefined), true
+    if (c === 'compare') {
+      const p = arg ? await api.parse(arg) : null
+      return !(p && !p.ok) && (openCompare(p?.ok ? p.ref : undefined), true)
+    }
+    if (c === 'copy' || c === 'visual') {
+      if (arg && !(await api.parse(arg.split(/[;,]/)[0])).ok) return false
+      return openCopy({ ...(arg ? { ref: arg } : {}), image: c === 'visual' }), true
+    }
+    if (c === 'plans' || c === 'plan') return openPlans(), true
     openTool(c === 'notes' ? 'notes' : c === 'library' ? 'library' : c === 'info' ? 'info' : 'passageList')
     return true
   }
@@ -346,11 +383,14 @@ export async function runCommand(text: string, panelId?: string): Promise<boolea
 
 /** `guide|passage guide|study <ref>` and `word|wordstudy|word study <G26|H2617|love>`. */
 export const GUIDE_COMMAND = /^(passage\s+guide|guide|study|word\s+study|wordstudy|word)\s+(.+)$/i
-/** `search|find <q>`, `factbook|fb <q>` (argument optional), and the bare panel names `notes`, `library`, `info`, `lists`. */
-export const TOOL_COMMAND = /^(search|find|factbook|fb|notes|library|info|lists)(?:\s+(.+))?$/i
+/**
+ * `search|find <q>`, `factbook|fb <q>`, `compare <ref>`, `copy <refs>`, `visual <refs>`, `ask <question>` (argument optional),
+ * and the bare panel names `notes`, `library`, `info`, `lists`, `plans`, `assistant`.
+ */
+export const TOOL_COMMAND = /^(search|find|factbook|fb|notes|library|info|lists|plans?|compare|copy|visual|ask|assistant)(?:\s+(.+))?$/i
 export const isToolCommand = (q: string) => {
   const m = TOOL_COMMAND.exec(q.trim())
-  return !!m && (!m[2] || /^(search|find|factbook|fb)$/i.test(m[1]))
+  return !!m && (!m[2] || /^(search|find|factbook|fb|compare|copy|visual|ask)$/i.test(m[1]))
 }
 
 /**

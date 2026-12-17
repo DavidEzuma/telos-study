@@ -3,9 +3,13 @@ import {
   DockviewReact, type DockviewApi, type DockviewTheme, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps,
 } from 'dockview-react'
 import {
-  BookMarked, BookOpen, Compass, FileText, Home, Info, Languages, Library, ListOrdered, Maximize2, Minimize2, PanelTop, PictureInPicture2, Plus,
-  Search, StickyNote, X,
+  BookMarked, BookOpen, CalendarCheck, Compass, Copy, FileText, GitCompareArrows, Home, Info, Languages, Library, ListOrdered, Maximize2, Minimize2,
+  PanelTop, PictureInPicture2, Plus, Search, Sparkles, StickyNote, X,
 } from 'lucide-react'
+import { AssistantPanel } from '../panels/AssistantPanel'
+import { ComparePanel } from '../panels/ComparePanel'
+import { CopyPanel } from '../panels/CopyPanel'
+import { PlansPanel } from '../panels/PlansPanel'
 import { useEffect, useState } from 'react'
 import { linkable } from '../linking'
 import { BiblePanel } from '../panels/BiblePanel'
@@ -29,6 +33,7 @@ const theme: DockviewTheme = { name: 'telos', className: 'dockview-theme-telos',
 const ICONS = {
   bible: BookOpen, home: Home, newtab: PanelTop, passageGuide: Compass, wordStudy: Languages,
   factbook: BookMarked, search: Search, notes: StickyNote, library: Library, book: FileText, info: Info, passageList: ListOrdered,
+  plans: CalendarCheck, compare: GitCompareArrows, copy: Copy, assistant: Sparkles,
 } as Record<string, typeof Home>
 
 function PanelTab({ api, params }: IDockviewPanelHeaderProps<PanelParams>) {
@@ -116,6 +121,7 @@ function Watermark() {
 const components = {
   bible: BiblePanel, home: HomePanel, newtab: NewTabPanel, passageGuide: GuidePanel, wordStudy: GuidePanel,
   factbook: FactbookPanel, search: SearchPanel, notes: NotesPanel, library: LibraryPanel, book: BookPanel, info: InfoPanel, passageList: PassageListPanel,
+  plans: PlansPanel, compare: ComparePanel, copy: CopyPanel, assistant: AssistantPanel,
 }
 
 export function Dock({ onReady }: { onReady: (api: DockviewApi) => void }) {

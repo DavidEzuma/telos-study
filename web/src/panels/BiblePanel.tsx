@@ -1,16 +1,17 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import {
-  BookMarked, ChevronDown, ChevronLeft, ChevronRight, Compass, Copy, Languages, Rows3, Search, StickyNote, Trash2,
+  BookMarked, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Compass, Copy, GitCompareArrows, Image as ImageIcon, Languages, Rows3, Search,
+  StickyNote, Trash2,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { fmtRef, get, isHebrew, openGo, recentStyles, set, setSettings, useReducedMotion, useStore } from '../store'
+import { fmtRef, get, isHebrew, openGo, recentStyles, refKey, set, setSettings, useReducedMotion, useStore } from '../store'
 import type { Chapter, Highlight, HighlightStyle, InterWord, Lexicon, Note, PanelParams, Ref, Token } from '../types'
 import { HoldButton, Toggle } from '../ui/controls'
 import { Handoff, SkeletonLines } from '../ui/effects'
 import { Popover } from '../ui/Popover'
 import {
-  defaultBible, effectiveRef, getDock, navigate, openFactbook, openGuide, openSearch, originalFor, setLocation,
+  defaultBible, effectiveRef, getDock, navigate, openCompare, openCopy, openFactbook, openGuide, openSearch, originalFor, setLocation,
 } from '../workspace'
 import {
   applyStyle, NoteEditor, notesByVerse, overlapping, paintStyle, paintVerse, readSelection, removeHighlights, SelectionToolbar,
@@ -200,6 +201,13 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
     done()
     setMenu(null)
   }
+  // Copy Verses / Visual Copy for a selection (a partial one keeps its exact words for the slide)
+  const copyTool = (s: Sel | null, image = false) => {
+    if (!s || !data) return
+    openCopy({ ref: refKey(verseRef(data.book, data.chapter, s)), bible: bible?.hasTokens ? undefined : bibleId, image, text: s.whole ? undefined : s.text.trim() || undefined })
+    done()
+    setMenu(null)
+  }
   const [noteAt, setNoteAt] = useState<NoteAt | null>(null)
   const newNote = (s: Sel | null = sel, anchor?: HTMLElement) => {
     if (!s || !data) return
@@ -211,6 +219,12 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
   useEffect(() => {
     if (!sel) return
     const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c' && data) {
+        e.preventDefault()
+        e.stopPropagation() // the app-wide Ctrl+Shift+C would copy the current verse instead
+        copyTool(sel)
+        return
+      }
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input, textarea, select')) return
       const k = e.key.toLowerCase()
       const st = k === 'h' ? recentStyles(1)[0] : get().styles.find((s) => s.shortcut && s.shortcut === e.key)
@@ -405,7 +419,7 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
             word={wordInfo(data, menu, bible?.hasTokens ?? false, aligned)}
             canErase={overlapping(hls, data.chapter, menu.sel).length > 0}
             onStyle={(s) => style(s, menu.sel)} onErase={() => erase(menu.sel)} onNote={() => newNote(menu.sel, menu.anchor)}
-            close={() => setMenu(null)} />
+            onCopy={(image) => copyTool(menu.sel, image)} close={() => setMenu(null)} />
         )}
       </Popover>
     </div>
@@ -426,9 +440,9 @@ function wordInfo(data: Chapter, m: Menu, tokens: boolean, aligned: Map<number, 
   return { surface, strongs: iw?.strongs, lemma: iw?.lemma, gloss: iw?.gloss, morph: iw?.token?.morph }
 }
 
-function VerseMenu({ menu, data, bibleId, hebrew, styles, word, canErase, onStyle, onErase, onNote, close }: {
+function VerseMenu({ menu, data, bibleId, hebrew, styles, word, canErase, onStyle, onErase, onNote, onCopy, close }: {
   menu: Menu; data: Chapter; bibleId: string; hebrew: boolean; styles: HighlightStyle[]; word: WordBits | null; canErase: boolean
-  onStyle: (s: HighlightStyle) => void; onErase: () => void; onNote: () => void; close: () => void
+  onStyle: (s: HighlightStyle) => void; onErase: () => void; onNote: () => void; onCopy: (image: boolean) => void; close: () => void
 }) {
   const books = useStore((s) => s.books)
   const display = fmtRef(menu.ref, books)
@@ -484,6 +498,15 @@ function VerseMenu({ menu, data, bibleId, hebrew, styles, word, canErase, onStyl
         )}
         <button role="menuitem" className="menu-item" onClick={act(() => navigator.clipboard?.writeText(`${text} (${display} ${bibleId})`).catch(() => {}))}>
           <Copy size={15} strokeWidth={1.75} /><span>Copy verse</span>
+        </button>
+        <button role="menuitem" className="menu-item" onClick={() => onCopy(false)}>
+          <ClipboardList size={15} strokeWidth={1.75} /><span>Copy verses…</span><kbd className="push">Ctrl Shift C</kbd>
+        </button>
+        <button role="menuitem" className="menu-item" onClick={() => onCopy(true)}>
+          <ImageIcon size={15} strokeWidth={1.75} /><span>Visual Copy</span>
+        </button>
+        <button role="menuitem" className="menu-item" onClick={act(() => openCompare(menu.ref))}>
+          <GitCompareArrows size={15} strokeWidth={1.75} /><span>Compare translations</span>
         </button>
       </div>
     </div>

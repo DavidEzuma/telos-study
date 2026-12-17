@@ -49,6 +49,15 @@ export type Settings = {
   recentStyles?: number[]
   /** reverse interlinear rows shown under BSB words */
   interRows?: ('lemma' | 'strongs' | 'morph')[]
+  /** Home dashboard: removed card ids and column count */
+  homeHidden?: string[]
+  homeCols?: '3' | '4' | '5' | 'auto'
+  copyOpts?: CopyOpts
+  visualCopy?: { template?: string; dark?: boolean; aspect?: string }
+  assistantModel?: string
+}
+export type CopyOpts = {
+  format: 'plain' | 'html' | 'markdown'; refPosition: 'before' | 'after'; numbers: boolean; quotes: boolean; abbr: boolean; layout: 'paragraph' | 'lines'
 }
 export type GuidePrefs = { order?: string[]; removed?: string[]; open?: Record<string, boolean> }
 
@@ -61,6 +70,7 @@ export type RefItem = { ref: Ref; display: string; votes?: number; text?: string
 
 export type PanelKind = 'bible' | 'home' | 'newtab' | 'passageGuide' | 'wordStudy'
   | 'factbook' | 'search' | 'notes' | 'library' | 'book' | 'info' | 'passageList'
+  | 'plans' | 'compare' | 'copy' | 'assistant'
 // dockview panel params; the panel kind is the dockview component name.
 // Every panel owns its location (ref / word); link sets only tell followers to pull it (src/linking.ts).
 export type PanelParams = {
@@ -71,7 +81,42 @@ export type PanelParams = {
   pdf?: number; page?: number // PDF reader
   list?: number // passage list id
   note?: number // Notes panel: note to open
+  plan?: number | 'new' // Reading plans: plan to show, or the create wizard
+  cmp?: { bibles: string[]; base?: string; ignore: string[] } // Text comparison
+  copy?: { ref: string; bible?: string; image?: boolean; text?: string } // Copy verses / Visual Copy
+  conv?: number; ask?: string // Assistant: conversation to open, question to prefill
 }
+
+// ---- Phase 4 + 5 (docs/SPEC.md "Reading plans…", "Assistant") ----
+export type PlanSession = { day: number; date: string | null; refs: { ref: Ref; display: string }[]; done: boolean }
+export type Plan = {
+  id: number; name: string; template: string; start: string | null; end: string | null; days: number[]; bible: string | null
+  total: number; done: number; percent: number; behind: number; due: PlanSession[]; next: PlanSession | null
+  group: 'today' | 'anytime' | 'later' | 'archived'; archived: boolean; sessions?: PlanSession[]
+}
+export type PlanGroups = Record<Plan['group'], Plan[]>
+export type PlanTemplate = { id: string; name: string; description: string; sessions: number | null }
+export type DiffOp = { op: 'equal' | 'insert' | 'delete' | 'replace'; base: [number, number]; words: [number, number] }
+export type CompareText = { text: string | null; words: string[]; ops: DiffOp[] | null; percent: number | null }
+export type Comparison = {
+  ref: Ref; display: string; base: string; bibles: string[]; ignore: string[]; average: Record<string, number | null>
+  verses: { chapter: number; verse: number; display: string; texts: Record<string, CompareText> }[]
+}
+export type CopyResult = { format: string; bible: string; refs: string[]; text: string; plain?: string }
+export type HomeData = {
+  continueReading: { ref: Ref; display: string; bible: string | null; source: string } | null
+  plans: Plan[]
+  verseOfDay: { date: string; ref: Ref; display: string; bible: string; text: string }
+  recentNotes: Note[]
+  pinnedLayouts: LayoutMeta[]
+  stats: { bibles: number; commentaries: number; pdfs: number; notes: number; highlights: number; plans: number }
+}
+export type AssistantStatus = {
+  signedIn: boolean; method: 'ant' | 'apikey' | null
+  account: { organization?: string; email?: string; workspace?: string; profile?: string } | null
+  ant: { installed: boolean }; keyring: boolean; install: Record<string, string> | null; models: string[]; defaultModel: string
+}
+export type ConversationMeta = { id: number; title: string; model: string; created: string; updated: string }
 
 // ---- Phase 3 (docs/SPEC.md "Factbook", "Search", "Notes, highlights, notebooks") ----
 export type SearchKind = 'bible' | 'morph' | 'books'

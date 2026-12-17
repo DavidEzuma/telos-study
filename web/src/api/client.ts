@@ -2,6 +2,7 @@ import type {
   Bible, Book, Chapter, FactbookReport, FactbookSuggestion, GuideDesc, GuideKind, Highlight, HighlightStyle, Interlinear, Layout, LayoutMeta,
   Lexicon, LexiconHit, Note, Notebook, ParseResult, PassageList, PassageListMeta, PdfPage, Ref, RefItem, Resource, SearchResult, SearchState, SectionData,
   Settings, SnapshotMeta, Suggestion, WordInfo,
+  AssistantStatus, Comparison, ConversationMeta, CopyOpts, CopyResult, HomeData, Plan, PlanGroups, PlanSession, PlanTemplate,
 } from '../types'
 
 // Token handoff (SPEC): launcher opens /?t=<token>; keep it in sessionStorage, strip it from the URL.
@@ -28,7 +29,11 @@ async function req<T>(method: string, path: string, body?: unknown, keepalive = 
     headers: { 'X-Telos-Token': token(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (!r.ok) throw new Error(`${method} ${path} → ${r.status}`)
+  if (!r.ok) {
+    // FastAPI puts a readable reason in `detail` (e.g. 400 "No text for …"); keep the status for callers
+    const detail = await r.json().then((j) => (typeof j?.detail === 'string' ? j.detail : ''), () => '')
+    throw Object.assign(new Error(detail || `${method} ${path} → ${r.status}`), { status: r.status })
+  }
   return (r.status === 204 ? undefined : await r.json()) as T
 }
 
@@ -45,6 +50,8 @@ function cached<T>(map: Map<string, Promise<T>>, key: string, load: () => Promis
   }
   return p
 }
+
+let dayQueue: Promise<unknown> = Promise.resolve()
 
 export const api = {
   bibles: () => req<Bible[]>('GET', '/bibles'),
@@ -126,6 +133,51 @@ export const api = {
     req<WordInfo>('GET', `/info?bible=${q(bible)}&ref=${q(ref)}&pos=${pos}`, undefined, false, signal),
   interlinear: (book: number, chapter: number) =>
     cached(inter, `${book}/${chapter}`, () => req<Interlinear>('GET', `/interlinear?bible=BSB&book=${book}&chapter=${chapter}`)),
+
+  // ---- Phase 4 ----
+  planTemplates: () => req<PlanTemplate[]>('GET', '/plans/templates'),
+  plans: () => req<PlanGroups>('GET', '/plans'),
+  plan: (id: number) => req<Plan>('GET', `/plans/${id}`),
+  createPlan: (body: { template: string; name?: string; start?: string | null; days?: number[]; bible?: string; range?: string; sessions?: number }) =>
+    req<Plan>('POST', '/plans', body),
+  putPlan: (id: number, body: { name?: string; bible?: string | null; archived?: boolean }) => req<Plan>('PUT', `/plans/${id}`, body),
+  deletePlan: (id: number) => req<void>('DELETE', `/plans/${id}`),
+  // serialized: the backend rewrites the plan's session list per PUT, so two in flight lose one update
+  planDay: (id: number, day: number, done: boolean) => {
+    const p = dayQueue.catch(() => {}).then(() => req<PlanSession>('PUT', `/plans/${id}/day/${day}`, { done }))
+    dayQueue = p
+    return p
+  },
+  skipToLatest: (id: number) => req<Plan>('POST', `/plans/${id}/skip-to-latest`),
+  compare: (ref: string, bibles: string[], base: string | undefined, ignore: string[], signal?: AbortSignal) =>
+    req<Comparison>('GET', `/compare?ref=${q(ref)}&bibles=${q(bibles.join(','))}${base ? `&base=${q(base)}` : ''}&ignore=${q(ignore.join(','))}`,
+      undefined, false, signal),
+  copy: (ref: string, bible: string, o: CopyOpts, signal?: AbortSignal) => {
+    const p = new URLSearchParams({ ref, bible, ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) })
+    return req<CopyResult>('GET', `/copy?${p}`, undefined, false, signal)
+  },
+  home: (bible: string) => req<HomeData>('GET', `/home?bible=${q(bible)}`),
+
+  // ---- Phase 5: assistant ----
+  assistantStatus: () => req<AssistantStatus>('GET', '/assistant/status'),
+  assistantLogin: () => req<{ started: boolean }>('POST', '/assistant/login'),
+  setApiKey: (key: string) => req<{ stored: boolean }>('POST', '/assistant/apikey', { key }),
+  deleteApiKey: () => req<void>('DELETE', '/assistant/apikey'),
+  conversations: () => req<ConversationMeta[]>('GET', '/assistant/conversations'),
+  conversation: (id: number) => req<ConversationMeta & { messages: { role: string; content: unknown }[] }>('GET', `/assistant/conversations/${id}`),
+  deleteConversation: (id: number) => req<void>('DELETE', `/assistant/conversations/${id}`),
+  /** POST /assistant/chat: the raw streaming response (text/event-stream); the caller reads the body. */
+  chat: async (body: unknown, signal: AbortSignal) => {
+    const r = await fetch('/api/assistant/chat', {
+      method: 'POST', signal, body: JSON.stringify(body),
+      headers: { 'X-Telos-Token': token(), 'Content-Type': 'application/json' },
+    })
+    if (!r.ok || !r.body) {
+      const detail = await r.json().then((j) => j?.detail, () => '')
+      throw new Error(typeof detail === 'string' && detail ? detail : `Assistant request failed (${r.status})`)
+    }
+    return r.body
+  },
 }
 const inter = new Map<string, Promise<Interlinear>>()
 export type NoteBody = { title: string; body: string; notebook?: number | null; anchors: { ref: Ref | string; bible?: string | null }[] }

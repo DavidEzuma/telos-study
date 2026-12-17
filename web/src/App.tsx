@@ -7,7 +7,8 @@ import { GoBox } from './shell/GoBox'
 import { Rail } from './shell/Rail'
 import { loadNotebooks, loadStyles, openGo, set, useMedia, useReducedMotion, useStore } from './store'
 import {
-  buildBuiltin, closeActive, DEFAULT_LAYOUT, guideForActive, newTab, openSearch, refreshLayouts, restoreLast, setDock, snapshot, toggleInterlinear,
+  buildBuiltin, closeActive, DEFAULT_LAYOUT, guideForActive, newTab, openAssistant, openCompare, openCopy, openPlans, openSearch, refreshLayouts,
+  restoreLast, setDock, snapshot, toggleInterlinear,
 } from './workspace'
 
 const SNAPSHOT_EVERY = 5 * 60 * 1000
@@ -45,7 +46,9 @@ export function App() {
     const key = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       const hit = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey
-        ? k === 'f' ? () => openSearch() : k === 'r' ? toggleInterlinear : null
+        ? k === 'f' ? () => openSearch() : k === 'r' ? toggleInterlinear
+          // Ctrl+Shift+C with a Bible selection is handled (and stopped) by that Bible panel first
+          : k === 'c' ? () => openCopy() : k === 'a' ? () => openAssistant() : k === 'e' ? () => openCompare() : k === 'l' ? () => openPlans() : null
         : (e.ctrlKey || e.metaKey) && !e.altKey
           ? k === 'k' ? openGo : k === 'w' ? closeActive : k === 't' ? newTab : k === 'g' ? guideForActive : null
           : e.altKey && k === 'd' ? openGo : null

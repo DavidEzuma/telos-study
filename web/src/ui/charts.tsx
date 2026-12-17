@@ -39,6 +39,22 @@ function ChartTip({ tip }: { tip: Tip }) {
   )
 }
 
+/** Subtle progress ring (reading plans): neutral track, accent arc with a round end, the percent in the middle. */
+export function Ring({ percent, size = 36, label }: { percent: number; size?: number; label?: string }) {
+  const r = size / 2 - 3, c = 2 * Math.PI * r
+  const p = Math.max(0, Math.min(100, percent))
+  return (
+    <svg className="ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label ?? `${p}% done`}>
+      <circle cx={size / 2} cy={size / 2} r={r} className="ring-track" />
+      {p > 0 && (
+        <circle cx={size / 2} cy={size / 2} r={r} className="ring-arc" strokeDasharray={`${(c * p) / 100} ${c}`}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      )}
+      {size >= 32 && <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" className="ring-text">{p}</text>}
+    </svg>
+  )
+}
+
 /** Ranked magnitudes, one row each: label · bar · count. `muted` rows (e.g. "other") are drawn neutral. */
 export function BarList({ rows, total, label }: { rows: { label: string; value: number; muted?: boolean }[]; total: number; label: string }) {
   const [box, W] = useWidth<HTMLDivElement>()

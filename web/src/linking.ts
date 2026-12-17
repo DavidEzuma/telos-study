@@ -11,13 +11,17 @@ const SELECT_MS = 250 // selection-driven changes are debounced; navigation fire
 const SUPPRESS_MS = 100
 
 /** Default membership per kind. Layouts persist linkSet only when it differs from this. */
-export const DEFAULT_LINK: Record<string, LinkMode> = { bible: 'A', passageGuide: 'A', wordStudy: 'A', factbook: 'A' }
+export const DEFAULT_LINK: Record<string, LinkMode> = {
+  bible: 'A', passageGuide: 'A', wordStudy: 'A', factbook: 'A', compare: 'A', assistant: 'A',
+}
 /** What each kind can follow (Logos CanNavigateToPanel). */
 const CONSUMES: Record<string, string[]> = {
   bible: ['bible', 'passageGuide'],
   passageGuide: ['bible'],
   wordStudy: ['bible', 'passageGuide'],
   factbook: ['bible', 'passageGuide', 'wordStudy'], // word selections only: the Factbook shows the lemma
+  compare: ['bible', 'passageGuide'],
+  assistant: ['bible', 'passageGuide', 'wordStudy'], // context only: the current passage and selected word
 }
 export const linkable = (kind: string) => kind in CONSUMES
 
@@ -50,6 +54,9 @@ function apply(t: IDockviewPanel, loc: Location) {
   } else if (t.api.component === 'factbook') {
     const fb = loc.word && `lemma:${loc.word.strongs}`
     if (fb && fb !== p.fb) t.api.updateParameters({ ...p, fb })
+  } else if (t.api.component === 'assistant') {
+    if ((loc.ref && !same(loc.ref, p.ref)) || (loc.word && loc.word.strongs !== p.word?.strongs))
+      t.api.updateParameters({ ...p, ref: loc.ref ?? p.ref, word: loc.word ?? (loc.ref ? undefined : p.word) })
   } else if (loc.ref && !same(loc.ref, p.ref)) {
     t.api.updateParameters({ ...p, ref: loc.ref, word: undefined })
   }

@@ -406,6 +406,52 @@ Backend (`telos/assistant.py`):
 - **Research** layout (Bible | Search over Factbook, Info under Bible) is built client-side: it is not seeded by the
   backend, so pin/rename of it 404s until it is.
 
+## Phase 4 + 5 frontend (Home, Reading plans, Text Comparison, Copy / Visual Copy, Assistant)
+
+- **Panel kinds** added: `plans` (`plan?: id | 'new'`), `compare` (`ref`, `cmp: {bibles, base?, ignore}`; link set A,
+  consumes Bible / Passage Guide), `copy` (`copy: {ref (reference list), bible?, image?, text?}`), `assistant`
+  (`conv?`, `ask?`; link set A, consumes Bible / Passage Guide / Word Study for its context only). Openers in
+  `workspace.ts`: `openPlans`, `openCompare(ref?)`, `openCopy({...})`, `openAssistant(ask?)` (one panel per kind).
+- **Entry points**: rail items Reading Plans, Compare, Copy Verses, Assistant; keys Ctrl+Shift+L / E / C / A
+  (Ctrl+Shift+C with a Bible selection copies the selection: the Bible panel handles it first and stops it); Go box
+  `plans`, `compare <ref>`, `copy <refs>`, `visual <refs>`, `ask <question>` (prefills the composer, never sends by
+  itself), `assistant`. Verse context menu: Copy verses…, Visual Copy, Compare translations. Built-in layout
+  **Devotional** = Home | Bible | Reading plan.
+- **Continue reading**: `setLocation` writes `settings.lastRef` (a bare Ref) whenever a set-A panel moves; the PUT is
+  debounced by `setSettings`.
+- **Home**: CSS grid, columns `settings.homeCols` (`3|4|5|auto`, auto = `auto-fill minmax(250px)`); order
+  `settings.homeCards`, removed `settings.homeHidden` (Add card menu brings them back). Cards drag by their grip
+  (motion drag + `layout="position"`, the card under the pointer swaps live, velocity tilt); the ⋯ menu also offers
+  Move earlier/later (keyboard path) and Remove card. Cards: Continue reading, Today's reading (inline check-off via
+  `PUT /plans/{id}/day/{n}`), Verse of the day (Copy / image), Quick guide (passage → Passage Guide, else word lookup),
+  Recent notes, Layouts (pinned + restore), Your library (stats; tiles open the matching panel). Reloads on `marks`.
+- **Plans**: manager (groups with a progress `Ring`), wizard (template cards, custom range + sessions, Anytime toggle
+  or start date + weekday chips, name, Bible), plan view (rename inline, Bible select, archive, hold-to-delete, "Skip
+  to latest" when behind, one Toggle per session, today/overdue marked, scrolls to the first unread). Reading refs
+  navigate the linked Bible.
+- **Compare**: chips choose Bibles (click = make base), Ignore chips, `/api/compare` per change (aborted on the next);
+  summary bar with average % bars; per verse a grid row per Bible: inserted words tinted, replaced words underlined
+  (tooltip = base words), omitted base words as a small dot (tooltip). Clicking a Bible id opens it at that verse.
+- **Copy**: options in `settings.copyOpts`; preview from `/api/copy` (150 ms debounce); HTML previews in a
+  `sandbox=""` iframe and copies as `text/html` + `text/plain`. **Visual Copy** draws to a canvas (fonts awaited via
+  `document.fonts.load`): templates Paper / Frame / Band / Quiet × light/dark (SPEC palette, independent of the app
+  theme) × 16:9 (1600×900) / 1:1 / 9:16; text = `/api/copy` plain without numbers/labels, or the exact words of a
+  partial selection. Save PNG (download) and Copy image (`ClipboardItem`, disabled where unsupported). Settings in
+  `settings.visualCopy`.
+- **Assistant**: `/assistant/status` decides sign-in card vs chat. Sign-in: "Sign in with Anthropic" (disabled
+  without `ant`; the backend's `install` text is shown), status re-polled every 3 s for 2 min after login starts; API
+  key form (password field, cleared after save, never shown again); remove key = hold-to-confirm in the header.
+  Model picker with descriptors, stored in `settings.assistantModel`. Chat: `fetch` POST, body read as SSE
+  (`event:`/`data:` blocks); thinking in a collapsible block, tool chips (running / done / error), fallback note,
+  refusal and error notes, Stop = `AbortController`. Answers render through `chatMd` (escape first; fenced code,
+  headings, lists, quotes, rules; `[[ref:…]]` → button navigating the linked Bible via `navigateFrom` with a hover
+  verse preview, `[[res:id|label]]` → PDF page / Factbook key / Bible / Library). Partial link tokens are held back
+  while streaming. Context chip (current ref · selected word) toggles sharing. Conversation sidebar: new, open
+  (history blocks folded back into messages, `<app_context>` hidden), hold-to-delete.
+  **Simulated stream** (dev builds, or any build after `localStorage['telos-mock-chat']` is set): a header toggle that
+  answers with a local fake SSE stream ("refuse" / "error" in the question show those states) and lets the chat open
+  while signed out; it never calls the backend.
+
 ## Conventions
 
 - Lazy-senior style: smallest working code, stdlib first, no speculative abstractions. One runnable check for non-trivial logic.

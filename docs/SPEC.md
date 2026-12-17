@@ -88,6 +88,12 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 
 `Ref = {book, chapter, verse?, endChapter?, endVerse?}` (book is 1–66).
 
+Backend details (Phase 1, additive):
+- Suggest `action` shapes: `{type: "goto", ref}` (reference), `{type: "open", bible, ref}` (`open <bible> <ref>` command), `{type: "complete", text}` (partial `open …` → put `text` in the Go box), `{type: "open", bible}` (bible, no ref), `{type: "layout", name}`.
+- Chapter: Hebrew Psalm superscriptions come back as verse `0` in TAHOT; `prev`/`next` skip to the nearest chapter that bible actually has (TAGNT Matthew 1 → `prev: null`). Missing chapter → 404.
+- Lexicon: exact key (`H0430G`), else base number (`G3700G` → `G3700`), else first variant (`H0430` → `H0430G`); `G25` == `G0025`. Unknown → 404.
+- Layouts: `GET /api/layouts/{name}` also returns `builtin`, `pinned`; `PUT` accepts optional `pinned` (omitted = unchanged) and keeps any extra keys (e.g. `thumbnail`). Built-ins are seeded with `workspace: null` (frontend builds them by name) and may be overwritten by `PUT`. `DELETE` of a built-in → 403, unknown → 404. Missing/bad token → 401.
+
 Token handoff: launcher opens `http://127.0.0.1:<port>/?t=<token>`; frontend stores it in `sessionStorage`, strips it from the URL, sends it on every request. Dev mode: `TELOS_TOKEN=dev`, Vite on :5173 proxies `/api` to the backend on a fixed port 8765.
 
 ## Reference parser (`telos/refs.py`)

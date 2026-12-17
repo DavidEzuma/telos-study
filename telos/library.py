@@ -181,9 +181,30 @@ def _tok(t):
                   "morph": t["morph"], "label": morph.label(t["morph"], t["bible"] == "TAHOT"), "gloss": t["gloss"]}
 
 
-def info(db, bible, ref, pos):
-    """Everything about one hovered word. Token bibles: pos = token pos. English bibles: pos = BSB word pos
-    (from /api/interlinear). None if the word is unknown."""
+STOP = set("a an the and or but nor of to in on at by for from with as is was be are were been it its he him his she "
+           "her they them their we us our you your ye thee thou thy i me my that this these those which who whom what not "
+           "no so then there unto upon shall will".split())
+
+
+def _match_bsb(words, word):
+    """The verse's BSB word whose English best matches `word` from another translation: the same word, else one
+    sharing its first four letters ('loved' ~ 'love'). None for little words and misses."""
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if len(w) < 3 or w in STOP:
+        return None
+
+    def score(row):
+        eng = re.findall(r"[a-z]+", (row["english"] or "").lower())
+        return 2 if w in eng else int(len(w) >= 4 and any(len(e) >= 4 and e[:4] == w[:4] for e in eng))
+
+    best = max(words, key=score, default=None)
+    return best if best is not None and score(best) else None
+
+
+def info(db, bible, ref, pos, word=None):
+    """Everything about one hovered word. Token bibles: pos = token pos. BSB: pos = BSB word pos (from
+    /api/interlinear). Other English bibles have no alignment: `word` (the hovered text) is matched to the verse's
+    BSB words instead, and the result says approx. None if the word is unknown."""
     b, c, v = ref["book"], ref["chapter"], ref.get("verse") or 1
     words, toks = _verse_words(db, b, c, v)
     pairs = _align(words, toks)
@@ -193,14 +214,16 @@ def info(db, bible, ref, pos):
                        (bible, b, c, v, pos)).fetchone()
         w = next((w for w, pt in pairs if pt and t and pt["pos"] == t["pos"] and pt["bible"] == bible), None)
     else:
-        w = next((w for w in words if w["pos"] == pos), None)
+        approx = word is not None and bible != "BSB"
+        w = _match_bsb(words, word) if approx else next((w for w in words if w["pos"] == pos), None)
         t = next((pt for pw, pt in pairs if pw is w), None) if w else None
     if not (t or w):
         return None
     strongs = t["strongs"] if t else w["strongs"]
     vref = {"book": b, "chapter": c, "verse": v}
     return {"bible": bible, "ref": vref, "display": format_ref(vref), "pos": pos, "token": _tok(t),
-            "english": w and w["english"], "bsbPos": w and w["pos"], "lexicon": lexicon(db, strongs) if strongs else None}
+            "english": w and w["english"], "bsbPos": w and w["pos"], "lexicon": lexicon(db, strongs) if strongs else None,
+            "approx": bool(not (tokbible and tokbible[0]) and word is not None and bible != "BSB")}
 
 
 def interlinear(db, b, c):

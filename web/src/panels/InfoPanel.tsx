@@ -29,12 +29,12 @@ export function InfoPanel(_: IDockviewPanelProps<PanelParams>) {
 
   const [info, setInfo] = useState<WordInfo | null>(null)
   const [loading, setLoading] = useState(false)
-  const sig = target && `${target.bible}/${refKey(target.ref)}/${target.pos}`
+  const sig = target && `${target.bible}/${refKey(target.ref)}/${target.pos}/${target.word ?? ''}`
   useEffect(() => {
     if (!target) return
     const ac = new AbortController()
     setLoading(true)
-    api.info(target.bible, refKey(target.ref), target.pos, ac.signal)
+    api.info(target.bible, refKey(target.ref), target.pos, ac.signal, target.word)
       .then(setInfo).catch(() => { if (!ac.signal.aborted) setInfo(null) })
       .finally(() => { if (!ac.signal.aborted) setLoading(false) })
     return () => ac.abort()
@@ -59,12 +59,13 @@ export function InfoPanel(_: IDockviewPanelProps<PanelParams>) {
       <div className="panel-body">
         <div className="info">
           {!target ? (
-            <div className="empty"><p>Point at a word in a Bible panel — the Greek or Hebrew text, or the BSB — to see what it is. Hold Ctrl to keep it while you move away.</p></div>
+            <div className="empty"><p>Point at a word in a Bible panel to see what it is. Hold Ctrl to keep it while you move away.</p></div>
           ) : (
             <Handoff loading={loading && !info} skeleton={<SkeletonLines widths={[40, 70, 100, 90, 60]} />}>
               {!info ? <div className="empty"><p>No word data here.</p></div> : (
                 <div className="info-body">
                   <span className="eyebrow">{info.display} · {info.bible}</span>
+                  {info.approx && <p className="muted small">Matched to “{info.english}” in the BSB’s word alignment.</p>}
                   {t && <div className={`info-surface ${script}`} dir={hebrew ? 'rtl' : undefined}>{t.surface}</div>}
                   <div className="info-lemma">
                     <span className={script}>{lex?.lemma || t?.lemma}</span>

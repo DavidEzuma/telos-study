@@ -1,9 +1,9 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import {
-  BookMarked, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Compass, Copy, GitCompareArrows, Image as ImageIcon, Languages, Rows3, Search,
-  StickyNote, Trash2,
+  BookMarked, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Columns2, Compass, Copy, GitCompareArrows, Image as ImageIcon, Languages, Rows3, Search,
+  SquarePlus, StickyNote, Trash2,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { fmtRef, get, isHebrew, openGo, recentStyles, refKey, set, setSettings, useReducedMotion, useStore } from '../store'
 import type { Chapter, Highlight, HighlightStyle, InterWord, Lexicon, Note, PanelParams, Ref, Token } from '../types'
@@ -11,7 +11,7 @@ import { HoldButton, Toggle } from '../ui/controls'
 import { Handoff, SkeletonLines } from '../ui/effects'
 import { Popover } from '../ui/Popover'
 import {
-  defaultBible, effectiveRef, getDock, navigate, openCompare, openCopy, openFactbook, openGuide, openSearch, originalFor, setLocation,
+  defaultBible, effectiveRef, getDock, navigate, openCompare, openCopy, openFactbook, openGuide, openSearch, openWith, originalFor, setLocation,
 } from '../workspace'
 import {
   applyStyle, NoteEditor, notesByVerse, overlapping, paintStyle, paintVerse, readSelection, removeHighlights, SelectionToolbar,
@@ -155,7 +155,8 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
 
   // Information panel: follow the hovered word (hold Ctrl to freeze it)
   const infoTimer = useRef(0)
-  const wordPos = (v: number, w: number) => (bible?.hasTokens ? w + 1 : aligned.get(v)?.[w]?.pos)
+  // token Bibles: token pos; BSB: its aligned word; other English Bibles: -1, and the word text goes along instead
+  const wordPos = (v: number, w: number) => (bible?.hasTokens ? w + 1 : isBSB ? aligned.get(v)?.[w]?.pos : -1)
   const hoverInfo = (e: React.PointerEvent) => {
     if (e.ctrlKey || e.metaKey || !data) return
     const w = (e.target as Element).closest?.<HTMLElement>('[data-w]')
@@ -165,7 +166,8 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
     if (pos == null) return
     clearTimeout(infoTimer.current)
     infoTimer.current = window.setTimeout(() =>
-      set({ infoWord: { bible: bibleId, ref: { book: data.book, chapter: data.chapter, verse: Number(v.dataset.v) }, pos } }), 90)
+      set({ infoWord: { bible: bibleId, ref: { book: data.book, chapter: data.chapter, verse: Number(v.dataset.v) }, pos,
+        word: pos < 0 ? w.textContent ?? '' : undefined } }), 90)
   }
 
   const go = (r: { book: number; chapter: number; verse?: number }) => navigate(r, panel.id)
@@ -479,22 +481,21 @@ function VerseMenu({ menu, data, bibleId, hebrew, styles, word, canErase, onStyl
           <div className="ctx-hold"><HoldButton label="Remove highlight" ms={900} onConfirm={act(onErase)}><Trash2 size={14} strokeWidth={1.75} /></HoldButton><span className="muted small">Hold to remove highlight</span></div>
         )}
         <button role="menuitem" className="menu-item" onClick={onNote}><StickyNote size={15} strokeWidth={1.75} /><span>Add note</span><kbd className="push">N</kbd></button>
-        <button role="menuitem" className="menu-item" onClick={act(() => openGuide('passage', { ref: menu.ref }))}>
+        <OpenRow run={act(() => openGuide('passage', { ref: menu.ref }))}>
           <Compass size={15} strokeWidth={1.75} /><span>Passage Guide</span>
-        </button>
+        </OpenRow>
         {word?.strongs && (
-          <button role="menuitem" className="menu-item" onClick={act(() => openGuide('word', { word: { strongs: word.strongs!, lemma: word.lemma } }))}>
+          <OpenRow run={act(() => openGuide('word', { word: { strongs: word.strongs!, lemma: word.lemma } }))}>
             <Languages size={15} strokeWidth={1.75} /><span>Word Study · <span className={greekOrHebrew}>{word.lemma}</span></span>
-          </button>
+          </OpenRow>
         )}
-        <button role="menuitem" className="menu-item" onClick={act(() => openFactbook(word?.strongs ? `lemma:${word.strongs}` : `book:${data.book}`))}>
+        <OpenRow run={act(() => openFactbook(word?.strongs ? `lemma:${word.strongs}` : `book:${data.book}`))}>
           <BookMarked size={15} strokeWidth={1.75} /><span>Factbook · {word?.strongs ? word.lemma : books[data.book - 1]?.name}</span>
-        </button>
+        </OpenRow>
         {word && (
-          <button role="menuitem" className="menu-item"
-            onClick={act(() => openSearch(word.strongs ? { kind: 'morph', q: word.strongs } : { kind: 'bible', q: word.surface, bibles: [bibleId] }))}>
+          <OpenRow run={act(() => openSearch(word.strongs ? { kind: 'morph', q: word.strongs } : { kind: 'bible', q: word.surface, bibles: [bibleId] }))}>
             <Search size={15} strokeWidth={1.75} /><span>Search · {word.strongs ?? word.surface}</span>
-          </button>
+          </OpenRow>
         )}
         <button role="menuitem" className="menu-item" onClick={act(() => navigator.clipboard?.writeText(`${text} (${display} ${bibleId})`).catch(() => {}))}>
           <Copy size={15} strokeWidth={1.75} /><span>Copy verse</span>
@@ -505,9 +506,9 @@ function VerseMenu({ menu, data, bibleId, hebrew, styles, word, canErase, onStyl
         <button role="menuitem" className="menu-item" onClick={() => onCopy(true)}>
           <ImageIcon size={15} strokeWidth={1.75} /><span>Visual Copy</span>
         </button>
-        <button role="menuitem" className="menu-item" onClick={act(() => openCompare(menu.ref))}>
+        <OpenRow run={act(() => openCompare(menu.ref))}>
           <GitCompareArrows size={15} strokeWidth={1.75} /><span>Compare translations</span>
-        </button>
+        </OpenRow>
       </div>
     </div>
   )
@@ -556,6 +557,21 @@ function TokenCard({ tok, hebrew, children }: { tok: Token; hebrew: boolean; chi
       {/* STEPBible brief definitions carry light markup; show them as plain text */}
       {lex?.definition && <p className="token-def">{lex.definition.replace(/<[^>]+>|__/g, ' ')}</p>}
       {children && <div className="token-actions">{children}</div>}
+    </div>
+  )
+}
+
+/** A menu entry that opens a panel, with trailing buttons for a new tab (Ctrl+click) or a new column (Shift+click). */
+function OpenRow({ run, children }: { run: () => void; children: ReactNode }) {
+  return (
+    <div className="menu-row">
+      <button role="menuitem" className="menu-item" onClick={run}>{children}</button>
+      <button className="place-btn" title="Open in a new tab (Ctrl+click)" aria-label="Open in a new tab" onClick={() => openWith('tab', run)}>
+        <SquarePlus size={14} strokeWidth={1.75} />
+      </button>
+      <button className="place-btn" title="Open in a new column (Shift+click)" aria-label="Open in a new column" onClick={() => openWith('split', run)}>
+        <Columns2 size={14} strokeWidth={1.75} />
+      </button>
     </div>
   )
 }

@@ -129,8 +129,8 @@ export const api = {
   pdfPage: (id: number, page: number) => req<PdfPage>('GET', `/library/${id}/page/${page}`),
   /** URL for an <iframe>: the token travels as ?t= (headers cannot be set there). */
   pdfFile: (id: number, page: number) => `/api/library/${id}/file?t=${q(token())}#page=${page}`,
-  info: (bible: string, ref: string, pos: number, signal?: AbortSignal) =>
-    req<WordInfo>('GET', `/info?bible=${q(bible)}&ref=${q(ref)}&pos=${pos}`, undefined, false, signal),
+  info: (bible: string, ref: string, pos: number, signal?: AbortSignal, word?: string) =>
+    req<WordInfo>('GET', `/info?bible=${q(bible)}&ref=${q(ref)}&pos=${pos}${word ? `&word=${q(word)}` : ''}`, undefined, false, signal),
   interlinear: (book: number, chapter: number) =>
     cached(inter, `${book}/${chapter}`, () => req<Interlinear>('GET', `/interlinear?bible=BSB&book=${book}&chapter=${chapter}`)),
 

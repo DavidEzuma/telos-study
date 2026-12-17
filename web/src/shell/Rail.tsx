@@ -195,9 +195,17 @@ function LayoutsFlyout() {
 
 function SettingsFlyout() {
   const s = useStore((st) => st.settings)
+  const plain = useStore((st) => st.bibles).filter((b) => !b.hasTokens)
   return (
     <div className="flyout settings-flyout">
       <div className="flyout-title">Settings</div>
+      <div className="setting">
+        <span>Default Bible<small>New Bible panels, Home and Copy</small></span>
+        <select className="input select" aria-label="Default Bible" value={s.defaultBible ?? plain[0]?.id ?? ''}
+          onChange={(e) => setSettings({ defaultBible: e.target.value })}>
+          {plain.map((b) => <option key={b.id} value={b.id}>{b.id} · {b.name}</option>)}
+        </select>
+      </div>
       <div className="setting">
         <span>Theme</span>
         <Segmented label="Theme" value={s.theme} onChange={(theme) => setSettings({ theme })}

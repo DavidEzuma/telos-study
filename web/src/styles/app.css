@@ -121,6 +121,15 @@ kbd {
 }
 .menu-item.tall { min-height: 40px; }
 .menu-item:hover { background: var(--hover); }
+/* open actions: trailing "new tab" / "new column" buttons, shown on row hover or keyboard focus */
+.menu-row { display: flex; align-items: center; gap: 2px; }
+.menu-row .menu-item { flex: 1; min-width: 0; }
+.place-btn {
+  display: grid; place-items: center; width: 26px; height: 26px; flex-shrink: 0; border-radius: var(--r-control);
+  color: var(--text-muted); opacity: 0; transition: opacity 0.1s, background 0.1s;
+}
+.menu-row:hover .place-btn, .menu-row:focus-within .place-btn { opacity: 1; }
+.place-btn:hover { background: var(--hover); color: var(--text); }
 .menu-item[aria-checked="true"] { background: var(--accent-soft); }
 .menu-key { min-width: 48px; font-weight: 600; }
 .flyout { width: 288px; display: flex; flex-direction: column; }

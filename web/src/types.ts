@@ -41,6 +41,8 @@ export type Settings = {
   railWide: boolean
   reducedMotion: 'system' | 'on' | 'off'
   // free-form extras the frontend keeps in the same settings object
+  /** Bible id that new Bible panels, Home and Copy use first; unset = the first plain-text Bible */
+  defaultBible?: string
   lastRef?: Ref
   homeCards?: string[]
   /** per guide ('passage' | 'word'): section order, removed sections, expanded state by section id */
@@ -148,6 +150,6 @@ export type PassageList = { id: number; name: string; items: { ref: Ref; display
 export type Resource = { id: string | number; kind: 'bible' | 'commentary' | 'pdf'; title: string; pages?: number; path?: string; added?: string; language?: string; license?: string }
 export type PdfPage = { book: number; title: string; page: number; pages: number; text: string; refs: { ref: Ref; pos: number }[]; file: string }
 export type InfoToken = { pos: number; surface: string; lemma: string; strongs: string; morph: string; label: string; gloss: string }
-export type WordInfo = { bible: string; ref: Ref; display: string; pos: number; token: InfoToken | null; english: string | null; bsbPos: number | null; lexicon: Lexicon | null }
+export type WordInfo = { bible: string; ref: Ref; display: string; pos: number; token: InfoToken | null; english: string | null; bsbPos: number | null; lexicon: Lexicon | null; approx?: boolean }
 export type InterWord = { pos: number; english: string; strongs: string; lemma: string; translit: string; gloss: string; token: InfoToken | null }
 export type Interlinear = { bible: string; book: number; chapter: number; title: string; verses: { v: number; text: string; words: InterWord[] }[] }

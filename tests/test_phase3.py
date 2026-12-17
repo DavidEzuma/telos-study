@@ -98,6 +98,14 @@ def test_scan_refs():
     assert got == [(43, 3, 16, None), (46, 13, 4, 7), (45, 8, 28, 30), (46, 1, 1, None)]
 
 
+def test_scan_chapter_only_refs():
+    got = [(r["book"], r["chapter"], r.get("endChapter")) for r, _ in pdfs.scan(
+        "Read Romans 8 and Rom. 9–11, then Psalm 23. 1 John 3 says so (cf. Mark 4; see John 15). "
+        "Mark 2 points, Job 1 of 3, Acts 2 times, Romans 8:28, 25% of Genesis 1000, Romans 8%.")]
+    assert got == [(45, 8, None), (45, 9, 11), (19, 23, None), (62, 3, None), (41, 4, None), (43, 15, None),
+                   (45, 8, None)]
+
+
 def test_parse_range_and_query():
     assert search.parse_range("NT") == [(40000000, 66999999)]
     assert search.parse_range("Matt-John; Rom 8") == [(40000000, 43999999), (45008000, 45008039)]
@@ -338,6 +346,11 @@ def test_info(client):
     assert e["english"] == "God" and e["token"]["surface"] == "θεὸς" and e["lexicon"]["strongs"] == "G2316"
     assert client.get("/api/info", params={"bible": "TAGNT", "ref": "John 3:16", "pos": 99}).status_code == 404
     assert client.get("/api/info", params={"bible": "BSB", "ref": "Jn 99", "pos": 1}).status_code == 400
+    # unaligned English Bibles: the hovered word is matched to the verse's BSB words ("love" ~ "loved")
+    k = client.get("/api/info", params={"bible": "KJV", "ref": "John 3:16", "pos": -1, "word": "loved,"}).json()
+    assert k["approx"] and k["english"] == "loved" and k["token"]["lemma"] == "ἀγαπάω"
+    assert client.get("/api/info", params={"bible": "KJV", "ref": "John 3:16", "pos": -1, "word": "Love"}).json()["english"] == "loved"
+    assert client.get("/api/info", params={"bible": "KJV", "ref": "John 3:16", "pos": -1, "word": "the"}).status_code == 404
 
 
 def test_interlinear(client):

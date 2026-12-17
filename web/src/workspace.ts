@@ -35,8 +35,10 @@ export function setLocation(panel: IDockviewPanel, loc: Location, reason: 'nav' 
 }
 
 function plainBible(i: number): string {
-  const { bibles } = get()
+  const { bibles, settings } = get()
   const plain = bibles.filter((b) => !b.hasTokens)
+  const pick = plain.findIndex((b) => b.id === settings.defaultBible)
+  if (pick > 0) plain.unshift(...plain.splice(pick, 1))  // the chosen default first; layouts' 2nd/3rd Bibles follow
   return (plain[i] ?? plain[0] ?? bibles[0])?.id ?? 'BSB'
 }
 export const defaultBible = () => plainBible(0)
@@ -64,6 +66,12 @@ if (typeof window !== 'undefined') {
 /** The placement asked for by the click that is (just) being handled. */
 const requested = (): Placement =>
   performance.now() - clickMods.t > 600 ? 'auto' : clickMods.shift ? 'split' : clickMods.ctrl ? 'tab' : 'auto'
+
+/** Run an open action as if Shift-clicked ('split': new column) or Ctrl-clicked ('tab'): for menu entries. */
+export function openWith(mode: 'tab' | 'split', fn: () => void) {
+  clickMods = { t: performance.now(), shift: mode === 'split', ctrl: mode === 'tab' }
+  fn()
+}
 
 const recentPanels = () => [...byRecency(), ...dock.panels]
 const splitFits = (g: DockviewGroupPanel) => g.width / 2 >= MIN_SPLIT

@@ -19,7 +19,8 @@ type State = {
   /** bumped after any highlight/note change so every Bible panel repaints its chapter */
   marks: number
   /** the word the Info panel follows (hovered/selected in a Bible panel) */
-  infoWord: { bible: string; ref: Ref; pos: number } | null
+  /** word: the hovered text, for English Bibles without an alignment (matched to the BSB on the server) */
+  infoWord: { bible: string; ref: Ref; pos: number; word?: string } | null
 }
 
 export const useStore = create<State>(() => ({

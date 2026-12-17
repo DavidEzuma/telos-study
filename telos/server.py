@@ -136,8 +136,8 @@ def create_app(library_db, user_db, token, static_dir=None):
         return guide_call(search.search, db, kind, q, bible, range, offset, limit, parallel)
 
     @app.get("/api/info")
-    def info(db: Lib, bible: str, ref: str, pos: int):
-        return found(guide_call(lambda: library.info(db, bible, notes.to_ref(ref), pos)))
+    def info(db: Lib, bible: str, ref: str, pos: int, word: str | None = None):
+        return found(guide_call(lambda: library.info(db, bible, notes.to_ref(ref), pos, word)))
 
     @app.get("/api/interlinear")
     def interlinear(db: Lib, book: int, chapter: int, bible: str = "BSB"):

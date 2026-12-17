@@ -12,22 +12,39 @@ from telos.refs import RefError, parse_ref, span
 from telos.userdata import now
 
 # Candidate citation: [1-3|I-III] Book[.] chapter:verse[-verse | -chapter:verse]. parse_ref validates the rest.
-# ponytail: chapter-only refs ('Romans 8') and continuations ('John 3:16; 4:2', 'v. 5') are skipped - too many
-# false positives ('Mark 2', 'Job 1') without a smarter context check.
 CITE = re.compile(r"\b(?:(?:[123]|I{1,3})\s?)?[A-Z][a-z]{1,14}\.?\s+\d{1,3}[:.]\d{1,3}"
                   r"(?:\s*[-–]\s*\d{1,3}(?:[:.]\d{1,3})?)?")
+# Chapter-only citation: 'Romans 8', 'Rom. 9–11', '1 John 3'. No verse may follow ('Rom 8:28' is CITE's).
+CHAPTER = re.compile(r"(?<![\w:.])((?:[123]|I{1,3})\s?)?([A-Z][a-z]{1,14})\.?\s+\d{1,3}(?:\s*[-–]\s*\d{1,3})?"
+                     r"(?![\d%:]|\.\d|\s*[-–]\s*\d)")
+# Book names that are also everyday words or first names ('Mark 2 points', 'Job 1 of 3', 'John 3 years'):
+# a bare chapter after one counts only in citation context, i.e. after '(', ';', 'cf.' or 'see'.
+NAMEY = {"mark", "job", "acts", "numbers", "judges", "kings", "lamentations", "revelation", "song", "amos", "ruth",
+         "daniel", "john", "jn", "james", "jude", "hosea", "joel", "jonah", "matthew", "luke", "peter", "timothy",
+         "titus", "samuel", "esther", "ezra", "micah", "nahum", "joshua", "chronicles", "mal", "dan", "job"}
+CONTEXT = re.compile(r"(?:\(|;|\bcf\.?|\bsee)\s*$", re.I)
 EXCERPT = 300
 
 
 def scan(text):
-    """[(ref, char offset)] for every valid Bible reference in text."""
-    out = []
+    """[(ref, char offset)] for every valid Bible reference in text, in text order."""
+    out, taken = [], []
     for m in CITE.finditer(text):
+        try:
+            out.append((parse_ref(m[0]), m.start()))
+            taken.append(m.span())
+        except RefError:
+            pass
+    for m in CHAPTER.finditer(text):
+        if any(a < m.end() and m.start() < b for a, b in taken):
+            continue
+        if not m[1] and m[2].lower() in NAMEY and not CONTEXT.search(text[max(0, m.start() - 8):m.start()]):
+            continue
         try:
             out.append((parse_ref(m[0]), m.start()))
         except RefError:
             pass
-    return out
+    return sorted(out, key=lambda x: x[1])
 
 
 def _rows(bid, page, text):

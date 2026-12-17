@@ -337,6 +337,7 @@ elif config.qtMaterial and config.qtMaterialTheme:
     config.theme = "dark" if config.qtMaterialTheme.startswith("dark_") else "default"
 else:
     app.setPalette(Themes.getPalette())
+    app.setStyleSheet(config.modernStyle)
 
 # Active verse number colour
 #config.activeVerseNoColour = config.darkThemeActiveVerseColor if config.theme == "dark" else config.lightThemeActiveVerseColor

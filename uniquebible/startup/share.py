@@ -44,6 +44,6 @@ else:
 
 def global_excepthook(type, value, tb):
     logger.error("Uncaught exception", exc_info=(type, value, tb))
-    print(traceback.format_exc())
+    print("".join(traceback.format_exception(type, value, tb)))
 
 sys.excepthook = global_excepthook

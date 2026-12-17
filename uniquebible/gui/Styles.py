@@ -266,6 +266,154 @@ QSlider::sub-page {0}
         (int(config.iconButtonSize * 2/3)+5),
         )
 
+    config.modernStyle = """
+QMenuBar {0}
+    font-size: {9}px;
+    background-color: {2};
+    color: {3};
+    padding: 2px 4px;
+    spacing: 4px;
+{1}
+QMenuBar::item {0}
+    padding: 4px 10px;
+    background: transparent;
+    border-radius: 4px;
+{1}
+QMenuBar::item:selected {0}
+    background: {4};
+    color: {5};
+{1}
+QMenuBar::item:pressed {0}
+    background: {6};
+    color: {7};
+{1}
+QMenu {0}
+    font-size: {9}px;
+    background-color: {2};
+    color: {3};
+    border: 1px solid {4};
+    padding: 4px 0;
+{1}
+QMenu::item {0}
+    padding: 6px 28px 6px 16px;
+    background: transparent;
+{1}
+QMenu::item:selected {0}
+    background-color: {4};
+    color: {5};
+{1}
+QMenu::separator {0}
+    height: 1px;
+    background: {4};
+    margin: 4px 8px;
+{1}
+QToolBar {0}
+    background-color: {2};
+    border: none;
+    spacing: 2px;
+    padding: 2px 4px;
+{1}
+QToolButton {0}
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 3px 4px;
+    color: {3};
+{1}
+QToolButton:hover {0}
+    background: {4};
+    color: {5};
+{1}
+QToolButton:pressed, QToolButton:checked {0}
+    background: {6};
+    color: {7};
+{1}
+QTabWidget::pane {0}
+    border: none;
+    border-top: 1px solid {4};
+{1}
+QTabBar {0}
+    background: {2};
+{1}
+QTabBar::tab {0}
+    font-size: {9}px;
+    background: {2};
+    color: {3};
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 6px 16px;
+    margin-right: 2px;
+    min-width: {11}px;
+{1}
+QTabBar::tab:selected {0}
+    color: {7};
+    border-bottom: 2px solid {7};
+    background: {2};
+{1}
+QTabBar::tab:hover:!selected {0}
+    color: {5};
+    background: {4};
+{1}
+QLineEdit {0}
+    font-size: {9}px;
+    border: 1px solid {4};
+    border-radius: 6px;
+    padding: 4px 10px;
+    background: {2};
+    color: {3};
+    selection-background-color: {6};
+    selection-color: {7};
+{1}
+QSplitter::handle {0}
+    background: {4};
+{1}
+QSplitter::handle:hover {0}
+    background: {6};
+{1}
+QScrollBar:vertical {0}
+    border: none;
+    background: {2};
+    width: 8px;
+    margin: 0;
+{1}
+QScrollBar::handle:vertical {0}
+    background: {4};
+    border-radius: 4px;
+    min-height: 24px;
+{1}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {0}
+    height: 0;
+{1}
+QScrollBar:horizontal {0}
+    border: none;
+    background: {2};
+    height: 8px;
+    margin: 0;
+{1}
+QScrollBar::handle:horizontal {0}
+    background: {4};
+    border-radius: 4px;
+    min-width: 24px;
+{1}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {0}
+    width: 0;
+{1}
+    """.format(
+        "{",
+        "}",
+        config.widgetBackgroundColor,
+        config.widgetForegroundColor,
+        config.widgetBackgroundColorHover,
+        config.widgetForegroundColorHover,
+        config.widgetBackgroundColorPressed,
+        config.widgetForegroundColorPressed,
+        config.iconButtonSize,
+        (int(config.iconButtonSize * 2/3)),
+        (int(config.iconButtonSize / 2)),
+        (int(config.iconButtonSize * 5)),
+        (int(config.iconButtonSize * 2/3)+5),
+    )
+
 # Get a color variant
 # Source of the following method: https://chase-seibert.github.io/blog/2011/07/29/python-calculate-lighterdarker-rgb-colors.html
 def getColorVariant(hex_color, brightness_offset=1):
@@ -277,7 +425,6 @@ def getColorVariant(hex_color, brightness_offset=1):
     new_rgb_int = [min([255, max([0, i])]) for i in new_rgb_int] # make sure new values are between 0 and 255
     # hex() produces "0x88", we want just "88"
     return "#" + "".join([hex(i)[2:] for i in new_rgb_int])
-
 
 config.defineStyle = defineStyle
 #config.getColorVariant = getColorVariant

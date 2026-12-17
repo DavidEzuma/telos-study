@@ -1,4 +1,15 @@
 import os, requests, re, socket
+
+
+def extract_text(filepath):
+    try:
+        from markitdown import MarkItDown
+        filepath = filepath.rstrip()
+        if os.path.isfile(filepath):
+            md = MarkItDown()
+            return md.convert(filepath)
+    except:
+        return "Install markitdown first!"
 import importlib.metadata
 from shutil import copy, copytree
 from pathlib import Path

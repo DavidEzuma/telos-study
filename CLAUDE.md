@@ -6,14 +6,27 @@ Personal Logos-style Bible study app. Full spec (stack, API contract, design tok
 
 ```bash
 uv sync                          # Python 3.12 env
-uv run telos-import              # download open datasets, build library.sqlite in the data dir
+uv run telos-import              # full build: download open datasets (cached in <data>/downloads), write library.sqlite
 npm --prefix web install
-npm --prefix web run build       # web/dist, served by the backend
-uv run telos                     # desktop window (pywebview)
+npm --prefix web run build       # tsc --noEmit + vite build -> web/dist, served by the backend
+uv run telos                     # desktop window (pywebview), random free port, random token
 uv run telos --browser           # same app in the default browser
-# dev: TELOS_TOKEN=dev uv run telos --dev   +   npm --prefix web run dev  (Vite :5173 proxies /api to :8765)
-uv run pytest
 ```
+
+Refresh part of an existing library in place (no full rebuild; flags combine):
+`uv run telos-import --index` (search FTS + word index), `--entities` (Theographic people/places/events),
+`--commentaries` (helloao commentaries: Matthew Henry, JFB, Gill, Tyndale notes).
+
+Dev (hot reload): `TELOS_TOKEN=dev uv run telos --dev --browser` (API on fixed port 8765) and
+`npm --prefix web run dev` (Vite on :5173, proxies `/api` to :8765; dev builds send token `dev`). Without a backend:
+`npm --prefix web run dev:mock` (answers `/api` from `web/src/api/mock.ts`). Dev builds also show the Assistant's
+simulated-stream toggle; production builds never do.
+
+`TELOS_DATA_DIR=<dir>` overrides the data dir (library.sqlite, user.sqlite, downloads). Use it, or a scratch
+user.sqlite, for experiments: never test against the real `user.sqlite`.
+
+Tests: `uv run pytest` (backend; tests/ builds tiny fixture DBs, no network, Anthropic client mocked) and
+`npm --prefix web run build` (type check). No frontend test suite: smoke the built app in a browser.
 
 ## Layout
 

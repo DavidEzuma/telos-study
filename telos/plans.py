@@ -215,32 +215,37 @@ def get_day(db, pid, day):
     return _session(s[day - 1]) if s and 1 <= day <= len(s) else None
 
 
-def _save(db, pid, sessions):
-    with db:
-        db.execute("UPDATE reading_plans SET sessions = ?, updated = ? WHERE id = ?", (json.dumps(sessions), now(), pid))
+def _edit(db, pid, fn):
+    """Read-modify-write a plan's sessions in one BEGIN IMMEDIATE transaction: the write lock is taken before the read,
+    so a concurrent edit (two quick day toggles) waits for this one instead of overwriting it with a stale list.
+    fn(row, sessions) mutates sessions in place; a truthy result is saved and returned. None if the plan is missing."""
+    with db:  # commit, or roll back on error
+        db.execute("BEGIN IMMEDIATE")
+        r = _row(db, pid)
+        s = r and json.loads(r["sessions"])
+        out = s and fn(r, s)
+        if out:
+            db.execute("UPDATE reading_plans SET sessions = ?, updated = ? WHERE id = ?", (json.dumps(s), now(), pid))
+    return out or None
 
 
 def set_done(db, pid, day, done):
-    r = _row(db, pid)
-    s = r and json.loads(r["sessions"])
-    if not s or not 1 <= day <= len(s):
-        return None
-    s[day - 1]["done"] = bool(done)
-    _save(db, pid, s)
-    return _session(s[day - 1])
+    def mark(r, s):
+        if 1 <= day <= len(s):
+            s[day - 1]["done"] = bool(done)
+            return _session(s[day - 1])
+    return _edit(db, pid, mark)
 
 
 def skip_to_latest(db, pid, today=None):
     """Reschedule every unread session from today on the plan's reading days (read sessions keep their dates)."""
-    r = _row(db, pid)
-    if not r:
-        return None
-    s = json.loads(r["sessions"])
-    todo = [x for x in s if not x["done"]]
-    if r["start"] and todo:
-        for x, d in zip(todo, _schedule(date.fromisoformat(_today(today)), set(json.loads(r["days"])), len(todo))):
-            x["date"] = d
-        _save(db, pid, s)
+    def skip(r, s):
+        todo = [x for x in s if not x["done"]]
+        if r["start"] and todo:
+            for x, d in zip(todo, _schedule(date.fromisoformat(_today(today)), set(json.loads(r["days"])), len(todo))):
+                x["date"] = d
+            return True
+    _edit(db, pid, skip)
     return get_plan(db, pid, today)
 
 

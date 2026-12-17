@@ -4,6 +4,43 @@ Personal, cross-platform (Windows primary) Bible study app with a Logos-style wo
 tiled panels, link sets, guides, factbook, library search, notes/highlights, AI study assistant.
 Original visual design (no Logos/Faithlife names, icons, colors or assets).
 
+## Features (as built, Phases 1–5)
+
+- **Workspace**: dockview tabs/splits/floats, link sets A/B/C + Follow, eight built-in layouts plus saved/pinned ones,
+  auto-snapshots and "Restore last session", light/dark/system theme, narrow/wide rail.
+- **Go box**: references, `open <bible> <ref>`, layout names, `guide|word|search|factbook|compare|copy|visual|ask <…>`,
+  and `notes|library|info|lists|plans|assistant`.
+- **Bibles**: BSB, KJV, WEB, TAHOT (Hebrew), TAGNT (Greek) with word tooltips; reverse interlinear under BSB.
+- **Guides**: Passage Guide (commentaries, cross references, parallels, key words, people/places/events, your notes,
+  library hits) and Bible Word Study (definition, translations, books, forms, related words, verses).
+- **Factbook**: people, places, events (Theographic) and lemmas, with aliases and verse lists.
+- **Search**: Bible / Morph / Books (imported PDFs); Verses, Aligned, Grid, Analysis and Charts views; save as Passage List.
+- **Notes & highlights**: canonical or bible-specific highlights, styles with shortcuts, notes in notebooks, Passage Lists.
+- **Library**: PDF import with full-text search and automatic Bible-reference tagging; Information panel.
+- **Tools**: Home dashboard cards, reading plans (Bible in a Year, NT in 90 days, Psalms & Proverbs, M'Cheyne,
+  custom), Text Comparison, Copy Verses, Visual Copy (PNG).
+- **Assistant**: Claude chat with read-only tools over the library (passages, guides, factbook, PDF search, your
+  notes), signed in with `ant auth login` or an API key kept in the OS keyring.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| `Ctrl+K` / `Alt+D` | Go box |
+| `Ctrl+G` | Passage Guide for the active reference |
+| `Ctrl+T` / `Ctrl+W` | New tab / close active tab |
+| `Ctrl+Shift+F` | Search |
+| `Ctrl+Shift+E` | Compare |
+| `Ctrl+Shift+C` | Copy Verses (with a Bible selection: copy that selection) |
+| `Ctrl+Shift+L` | Reading Plans |
+| `Ctrl+Shift+A` | Assistant |
+| `Ctrl+Shift+R` | Toggle reverse interlinear (BSB) |
+| `H` / digit | With a Bible selection: highlight with the last-used style / the style with that shortcut (defaults 1–7) |
+| `N` / `R` | With a Bible selection: new note / remove overlapping highlights |
+| `Ctrl` (hold) | Freeze the Information panel on the current word |
+| `Ctrl+Enter` | Save the note being edited |
+| `Enter` / `Shift+Enter` | Assistant: send / new line |
+
 UX research backing this spec: `C:/Users/David/Documents/Logos_UX_Research_20261216/research_report_20261216_logos_desktop_ux.md`
 (read the sections relevant to your task; it lists guide sections, link-set behaviour, micro-interaction timings).
 
@@ -448,7 +485,7 @@ Backend (`telos/assistant.py`):
   verse preview, `[[res:id|label]]` → PDF page / Factbook key / Bible / Library). Partial link tokens are held back
   while streaming. Context chip (current ref · selected word) toggles sharing. Conversation sidebar: new, open
   (history blocks folded back into messages, `<app_context>` hidden), hold-to-delete.
-  **Simulated stream** (dev builds, or any build after `localStorage['telos-mock-chat']` is set): a header toggle that
+  **Simulated stream** (dev builds only, `import.meta.env.DEV`; state in `localStorage['telos-mock-chat']`): a header toggle that
   answers with a local fake SSE stream ("refuse" / "error" in the question show those states) and lets the chat open
   while signed out; it never calls the backend.
 

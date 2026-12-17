@@ -31,7 +31,7 @@ const TOOL_LABEL: Record<string, (i: Record<string, string>) => string> = {
   list_notes: (i) => `Reading your notes${i.ref ? ` on ${i.ref}` : ''}`,
 }
 // dev-only: a simulated stream so the chat UI can be exercised without a (billed) Claude call
-const MOCK_ALLOWED = import.meta.env.DEV || localStorage.getItem('telos-mock-chat') !== null
+const MOCK_ALLOWED = import.meta.env.DEV  // build-time constant: never true in production, whatever localStorage says
 
 type Tool = { id: string; name: string; input: Record<string, string>; state: 'run' | 'ok' | 'error' }
 type Msg = { role: 'user'; text: string } | {

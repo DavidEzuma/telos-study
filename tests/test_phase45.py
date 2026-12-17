@@ -111,6 +111,32 @@ def test_plan_schedule_groups_and_skip(dbs):
         plans.create_plan(db, {"template": "nt-90", "days": [7]})
 
 
+def test_plan_toggles_interleaved(dbs, paths, monkeypatch):
+    """Toggle B starts (own connection, as each request has) while toggle A sits between its read and its write: B must
+    wait for A instead of being overwritten by A's stale session list."""
+    import threading
+    from contextlib import closing
+    _, db = dbs
+    pid = plans.create_plan(db, {"template": "nt-90"})["id"]
+    read, other = plans._row, []
+
+    def row_then_toggle_b(conn, p):
+        r = read(conn, p)
+        if not other:  # first read = toggle A: start B now, give it time to finish if nothing blocks it
+            def toggle_b():
+                with closing(userdata.connect(paths[1])) as udb:
+                    plans.set_done(udb, pid, 2, True)
+            other.append(threading.Thread(target=toggle_b))
+            other[0].start()
+            other[0].join(0.5)
+        return r
+    monkeypatch.setattr(plans, "_row", row_then_toggle_b)
+    assert plans.set_done(db, pid, 1, True)["done"] is True
+    other[0].join()
+    monkeypatch.setattr(plans, "_row", read)
+    assert [s["done"] for s in plans.get_plan(db, pid)["sessions"][:3]] == [True, True, False]
+
+
 def test_plan_routes(client):
     assert [t["id"] for t in client.get("/api/plans/templates").json()] == [
         "bible-year", "nt-90", "psalms-proverbs", "mcheyne", "custom"]

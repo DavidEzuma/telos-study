@@ -259,9 +259,22 @@ def test_tools(dbs):
                for t in assistant.TOOLS)
 
 
+def test_ant_found_on_fresh_path(monkeypatch):
+    """A stale process PATH without `ant` still finds it on the PATH stored now (registry on Windows)."""
+    monkeypatch.setattr(assistant.shutil, "which", lambda name, path=None: path and r"C:\ant\ant.exe")
+    monkeypatch.setattr(assistant, "_registry_path", lambda: r"C:\ant")
+    monkeypatch.setattr(assistant.subprocess, "run", lambda *a, **k: NS(stdout="ant 2.21.0", stderr=""))
+    assert assistant._ant() == r"C:\ant\ant.exe"
+    monkeypatch.setattr(assistant, "_registry_path", lambda: None)
+    assert assistant._ant() is None
+
+
 def test_ant_status_parse():
-    signed = ("Config dir: C:\\Users\\x\\AppData\\Roaming\\Anthropic\nCredentials\n"
-              "  (active) * Profile (user_oauth)   default\n  Organization: Acme\n\nProfiles\n  (active) default\n")
+    # ant 2.21 layout: a "Credentials: <path>" header line comes before the Credentials block
+    signed = ("Active profile:  default\nConfig dir:      C:\\Users\\x\\AppData\\Roaming\\Anthropic\n"
+              "Credentials:     C:\\Users\\x\\AppData\\Roaming\\Anthropic\\credentials\\default.json\n\nCredentials\n"
+              "  Logged in to Acme as x@example.com\n  (active) * Profile (user_oauth)   default\n"
+              "      organization:   Acme\n\nBase URL\n  (active) * SDK default   https://api.anthropic.com\n")
     st = assistant.parse_ant_status(signed)
     assert st["signedIn"] and st["method"] == "ant" and st["account"]["organization"] == "Acme"
     nobody = "Credentials\n  (profile \"default\" not configured)\n\nProfiles\n  (active) * default\n"
@@ -272,7 +285,7 @@ def test_ant_status_parse():
 
 def test_auth_routes(client, monkeypatch):
     store = {}
-    monkeypatch.setattr(assistant.shutil, "which", lambda name: None)
+    monkeypatch.setattr(assistant.shutil, "which", lambda name, path=None: None)
     monkeypatch.setattr(assistant.keyring, "get_password", lambda s, k: store.get((s, k)))
     monkeypatch.setattr(assistant.keyring, "set_password", lambda s, k, v: store.__setitem__((s, k), v))
     def delete(s, k):

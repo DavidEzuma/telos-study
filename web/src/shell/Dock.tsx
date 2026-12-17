@@ -29,7 +29,7 @@ import { LinkBadge } from '../ui/LinkBadge'
 import { newTab, openBible } from '../workspace'
 
 // All colours come from our tokens (styles/dock.css); nothing of dockview's stock themes is used.
-const theme: DockviewTheme = { name: 'telos', className: 'dockview-theme-telos', gap: 6, dndOverlayMounting: 'absolute', dndPanelOverlay: 'group' }
+const theme: DockviewTheme = { name: 'telos', className: 'dockview-theme-telos', gap: 6, dndOverlayMounting: 'absolute', dndPanelOverlay: 'group', dndTabIndicator: 'line' }
 const ICONS = {
   bible: BookOpen, home: Home, newtab: PanelTop, passageGuide: Compass, wordStudy: Languages,
   factbook: BookMarked, search: Search, notes: StickyNote, library: Library, book: FileText, info: Info, passageList: ListOrdered,

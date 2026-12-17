@@ -8,6 +8,7 @@ History is append-only and assistant content is stored exactly as returned, so t
 the system prompt and tool list never change between turns (per-request context goes in the user message).
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -95,13 +96,36 @@ TOOLS = [
 
 # ---------------------------------------------------------------- auth
 
+def _registry_path():
+    """Windows: the user + system PATH as stored now. A process started before `ant` was installed (or by a parent
+    with an old environment) still carries the old PATH."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    parts = []
+    for root, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                parts.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
+        except OSError:
+            pass
+    return os.pathsep.join(parts) or None
+
+
+# The packaged app has no console: without this every `ant` call flashes a terminal window on Windows.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _ant():
     """Path of Anthropic's `ant` CLI, or None (missing, or Apache Ant)."""
-    path = shutil.which("ant")
+    path = shutil.which("ant") or ((p := _registry_path()) and shutil.which("ant", path=p))
     if not path:
         return None
     try:
-        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10,
+                             creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     return None if re.search(r"build\.xml|Apache Ant", out.stdout + out.stderr, re.I) else path
@@ -111,7 +135,7 @@ def parse_ant_status(text):
     """`ant auth status` output -> {signedIn, method, account}. Signed in only if the Credentials block has an
     `(active) *` row (later blocks have (active) rows even when nobody is signed in)."""
     lines = text.splitlines()
-    start = next((i for i, ln in enumerate(lines) if ln.strip().lower().startswith("credentials")), None)
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == "credentials"), None)  # not "Credentials: <path>"
     active = None
     if start is not None:
         for ln in lines[start + 1:]:
@@ -137,7 +161,8 @@ def status():
     st = {"signedIn": False, "method": None, "account": None}
     if ant:
         try:
-            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=15)
+            out = subprocess.run([ant, "auth", "status"], capture_output=True, text=True, timeout=15,
+                                 creationflags=NO_WINDOW)
             st = parse_ant_status(out.stdout + "\n" + out.stderr)
         except (OSError, subprocess.SubprocessError):
             pass

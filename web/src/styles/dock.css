@@ -87,6 +87,16 @@
 .dockview-theme-telos .dv-resize-container { border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow-2); overflow: hidden; }
 .dockview-theme-telos .dv-resize-container .dv-groupview { border: 0; border-radius: 0; box-shadow: none; }
 .dockview-theme-telos .dv-drop-target-selection, .dockview-theme-telos .dv-drop-target-anchor { border-radius: var(--r-card); }
+/* dropping between tabs: a solid insertion bar (dndTabIndicator 'line'), not a tinted box */
+.dockview-theme-telos .dv-drop-target-selection-line, .dockview-theme-telos .dv-drop-target-anchor-line {
+  background: var(--accent); border: 0; border-radius: 2px;
+}
+/* drag image of a tab: dockview clones the tab with its computed (transparent) background inlined, so give the
+   clone a surface of its own; the :not() keeps the real tab, which wears dv-dragged for one tick, unchanged */
+.dv-tab.dv-dragged:not(.dv-tabs-container .dv-tab) {
+  background: var(--surface) !important; border: 1px solid var(--accent) !important; border-radius: var(--r-control) !important;
+  color: var(--text) !important; height: 30px !important; padding: 0 12px !important;
+}
 .dockview-theme-telos .dv-context-menu { border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow-2); padding: 4px; font: 400 13px var(--font-ui); }
 .dockview-theme-telos .dv-context-menu-item { border-radius: var(--r-control); min-height: 30px; }
 .dockview-theme-telos .dv-context-menu-item:hover { background: var(--hover); }

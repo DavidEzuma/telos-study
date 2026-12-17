@@ -90,7 +90,7 @@ parallels(set_id, resource, label, book, chapter, verse, end_chapter, end_verse)
 entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT)  -- person|place|event; data = Theographic fields JSON (link fields hold entity ids) for the Phase 3 Factbook
 entity_verses(entity, book, chapter, verse)
 bsb_words(book, chapter, verse, pos, strongs, english)                  -- strongs = base number (H0430, G0026)
--- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library)
+-- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library; `--entities` re-imports Theographic)
 verses_fts USING fts5(text, bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED)  -- unicode61, diacritics folded
 bsb_english(word, strongs, n, PRIMARY KEY(word, strongs))               -- lowercased words of bsb_words.english -> rendering count
 ```
@@ -142,7 +142,7 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `POST /api/notes` · `GET/PUT/DELETE /api/notes/{id}` | body `{title, body, notebook?, anchors: [{ref, bible?}]}` |
 | `GET/POST /api/notebooks` · `GET/PUT/DELETE /{id}` | `{id, name, palette, created, updated}`; deleting a notebook keeps its notes/highlights (notebook → null) |
 | `GET /api/library` | `[{id, kind: bible\|commentary\|pdf, title, ...}]` — pdf rows: `{id (int), path, pages, added}` |
-| `POST /api/library/import` | body `{path, title?}` (local PDF) → `{id, kind: "pdf", title, path, pages, added, refs}`; not a readable PDF → 400 |
+| `POST /api/library/import` | JSON `{path, title?}` (local PDF), or `multipart/form-data` with `file` (a `.pdf`) + optional `title` — the upload is saved to `<data>/books/` (same name → `name (2).pdf`) and imported from there (removed again if unreadable) → `{id, kind: "pdf", title, path, pages, added, refs}`; not a readable PDF → 400 |
 | `GET /api/library/{id}/page/{n}` | `{book, title, page, pages, text, refs: [{ref, pos}], file: "/api/library/{id}/file#page=n"}` |
 | `GET /api/library/{id}/file` · `DELETE /api/library/{id}` | the original PDF (token may be `?t=` for `<iframe src>`); delete removes pages, FTS rows and citations |
 | `GET /api/info?bible=TAGNT&ref=John 3:16&pos=1` | `{bible, ref, display, pos, token: {pos, surface, lemma, strongs, morph, label, gloss}\|null, english (BSB rendering), bsbPos, lexicon}`. Token bibles: `pos` = token pos; English bibles: `pos` = BSB word `pos` from `/api/interlinear`. Unknown word → 404 |
@@ -155,7 +155,7 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `POST /api/plans/{id}/skip-to-latest` | reschedules every unread session from today on the reading days → Plan |
 | `GET /api/compare?ref=&bibles=BSB,KJV,WEB&base=BSB&ignore=case,punct,marks` | `{ref, display, base, bibles, ignore, average: {bible: %}, verses: [{chapter, verse, display, texts: {bible: {text, words, ops: [{op: equal\|insert\|delete\|replace, base: [i, j], words: [k, l]}] \| null, percent}}}]}` — `ops` index whitespace words of base/this text; base and missing verses have `ops: null` (missing: `text: null, percent: null`) |
 | `GET /api/copy?ref=&bible=BSB&format=plain\|html\|markdown&refPosition=before\|after&numbers=true&quotes=false&abbr=true&layout=paragraph\|lines` | `{format, bible, refs: [display], text, plain? (html only)}`; `ref` is a reference list (`John 3:16-18; Rom 8:28, 31`) |
-| `GET /api/home?bible=BSB` | `{continueReading: {ref, display, bible, source: settings\|snapshot}\|null, plans: [Plan] (today + anytime), verseOfDay: {date, ref, display, bible, text}, recentNotes: [Note ≤ 5], pinnedLayouts, stats: {bibles, commentaries, pdfs, notes, highlights, plans}}` |
+| `GET /api/home?bible=BSB` | `{continueReading: {ref, display, bible, source: settings\|snapshot}\|null, plans: [Plan] (today + anytime), verseOfDay: {date, ref, display, bible, text}, recentNotes: [Note ≤ 5], pinnedLayouts, stats: {bibles, commentaries, pdfs, notes, highlights, plans}}`. `continueReading` = `settings.lastRef` (`{ref, bible?}` or a plain ref, written by the frontend via `PUT /api/settings`) when set, else link set A of the newest snapshot |
 | `GET /api/assistant/status` | `{signedIn, method: "ant"\|"apikey"\|null, account: {organization?, email?, workspace?, profile?}\|null, ant: {installed}, keyring: bool, install: {windows, macos, linux, go}\|null, models, defaultModel}` |
 | `POST /api/assistant/login` | starts `ant auth login` in its own console (user finishes in the browser) → `{started: true}`; no `ant` → 409 |
 | `POST /api/assistant/apikey` `{key}` · `DELETE` | stores/removes the key in the OS keyring (service `telos-study`) → `{stored: true}` / 204; the key is never returned or logged |
@@ -204,7 +204,7 @@ Backend details (Phase 1, additive):
 - Suggest `action` shapes: `{type: "goto", ref}` (reference), `{type: "open", bible, ref}` (`open <bible> <ref>` command), `{type: "complete", text}` (partial `open …` → put `text` in the Go box), `{type: "open", bible}` (bible, no ref), `{type: "layout", name}`.
 - Chapter: Hebrew Psalm superscriptions come back as verse `0` in TAHOT; `prev`/`next` skip to the nearest chapter that bible actually has (TAGNT Matthew 1 → `prev: null`). Missing chapter → 404.
 - Lexicon: exact key (`H0430G`), else base number (`G3700G` → `G3700`), else first variant (`H0430` → `H0430G`); `G25` == `G0025`. Unknown → 404.
-- Layouts: `GET /api/layouts/{name}` also returns `builtin`, `pinned`; `PUT` accepts optional `pinned` (omitted = unchanged) and keeps any extra keys (e.g. `thumbnail`). Built-ins are seeded with `workspace: null` (frontend builds them by name) and may be overwritten by `PUT`. `DELETE` of a built-in → 403, unknown → 404. Missing/bad token → 401.
+- Layouts: `GET /api/layouts/{name}` also returns `builtin`, `pinned`; `PUT` accepts optional `pinned` (omitted = unchanged) and keeps any extra keys (e.g. `thumbnail`). Built-ins ("Single Bible", "Two Bibles side by side", "Bible + Original", "Study (Bible + guide area)", "Three columns", "Reading focus", "Research", "Devotional") are seeded with `workspace: null` (frontend builds them by name) and may be overwritten by `PUT` (e.g. to pin). `DELETE` of a built-in → 403, unknown → 404. Missing/bad token → 401.
 
 Token handoff: launcher opens `http://127.0.0.1:<port>/?t=<token>`; frontend stores it in `sessionStorage`, strips it from the URL, sends it on every request. API calls may also pass the token as `?t=<token>` (for `<iframe>`/`<img>` URLs such as `/api/library/{id}/file`). Dev mode: `TELOS_TOKEN=dev`, Vite on :5173 proxies `/api` to the backend on a fixed port 8765.
 
@@ -216,7 +216,7 @@ plain name (`person:Paul` → the Paul with most verses). Responses always carry
 
 | Section | Kinds | Lens | Items |
 |---|---|---|---|
-| `summary` | all | every lens | one facts item: person `{description, aliases, gender, birthYear, deathYear, birthPlace, deathPlace, verseCount}`; place `{description, featureType, aliases, latitude, longitude, partOf}`; event `{date, startDate, duration, partOf, predecessor}`; lemma = lexicon row + excerpt; book `{name, testament, chapters, verses}` |
+| `summary` | all | every lens | one facts item: person `{description, aliases: [name], gender, birthYear, deathYear, birthPlace, deathPlace, verseCount}`; place `{description, featureType, aliases: [name] (record ids resolved to names), latitude, longitude, partOf}`; event `{date, startDate, duration, partOf, predecessor}`; lemma = lexicon row + excerpt; book `{name, testament, chapters, verses}` |
 | `keyverses` | person, place | biblical | `{ref, display, text}` most cross-referenced (OpenBible votes) first |
 | `family` | person | biblical | entity card + `relation` (father, mother, spouse, sibling, half-sibling, child) |
 | `events` | person, place | biblical | event cards + `date`, timeline order |
@@ -272,7 +272,7 @@ Must have thorough pytest coverage.
 
 - **dockview** tiling: tabs, split by drag, float a tab, maximize, close. Panel kinds: `bible`, `home`, `newtab`; later `guide`, `wordstudy`, `factbook`, `search`, `notes`, `assistant`, `info`.
 - **Link sets** A/B/C (+ none). New Bible panels join **A** by default; guides/info follow A. Per-panel chooser in the tab (coloured letter badge). When any panel in a set navigates, the set's ref updates and every other panel in that set follows (Bible panels scroll to the verse). Link-set membership and current refs are saved inside layouts.
-- **Layouts**: save / load / rename / delete (hold-to-confirm), pin favourites. Six built-ins (e.g. "Single Bible", "Two Bibles side by side", "Bible + Original", "Study (Bible + guide area)", "Three columns", "Reading focus"). Auto-snapshot on exit and every 5 minutes, newest 10 kept; "Restore last session" on start.
+- **Layouts**: save / load / rename / delete (hold-to-confirm), pin favourites. Eight built-ins ("Single Bible", "Two Bibles side by side", "Bible + Original", "Study (Bible + guide area)", "Three columns", "Reading focus", "Research", "Devotional"). Auto-snapshot on exit and every 5 minutes, newest 10 kept; "Restore last session" on start.
 - Observed reference model (installed Logos `Documents/*/LayoutManager/layouts.db`): table `Layouts(Title, CreatedDate, Thumbnail, Xml, IsDeleted…)`; XML = `MainWindow` placement → `Tiles` on a 24×24 grid (`Column/Row/ColumnSpan/RowSpan`) → each tile a tab stack of `Panel(Kind, Id guid, ZOrder, Settings="k=v|k=v")` with settings like `Reference=bible+kjv.20.8.12`, `TextSize`, `AreInterlinearsVisible`. Exit snapshots are rows titled "Application Closed". Ours mirrors this: every panel = `{kind, id, params}` with `params` holding ref/bible/linkSet/textSize; dockview JSON replaces the tile grid; layouts also store a thumbnail (PNG data URL, optional).
 - **Go box**: `Ctrl+K` (alias `Alt+D`). A search icon in the top bar that unrolls into the field. Empty state shows example chips (`John 3:16`, `Rom 8`, `open KJV Gen 1`, layout names). Grouped suggestions from `/api/suggest`; Enter on a reference navigates the active panel's link set (or the active panel if unlinked); `open <bible> <ref>` opens a new panel; a layout name loads that layout. Remembers last choice per query.
 - **Left rail**: narrow (icons) / wide (icons + labels) toggle. Items: Home, Go, Bibles (flyout: open any bible), Layouts (flyout with search + pinned), Guides (disabled until Phase 2), Settings. Flyouts are origin-aware popovers.
@@ -382,8 +382,8 @@ Backend (`telos/assistant.py`):
   panel per kind (retargets it) else adds one right of the active group. Factbook consumes link-set word/passage changes
   (`word` → `fb: lemma:<strongs>`); entity chips in the Passage Guide open it.
 - **Factbook** reuses the Guide `SectionStack` (exported; `load(id, offset)`, `initial` = first page from the report,
-  pluggable renderers, no drag). Lens bar shows only with >1 lens. Place aliases that are raw Airtable ids (`rec…`) are
-  dropped client-side; coordinates link to OpenStreetMap.
+  pluggable renderers, no drag). Lens bar shows only with >1 lens. Aliases arrive as a list of names (the backend resolves
+  Theographic record ids); coordinates link to OpenStreetMap.
 - **Highlight anchors / word index**: verse text renders as `[data-v=n] [data-w=i]` spans, words = `/\S+\s*/g`
   (original-language bibles: token index). A selection covering whole verses saves a **canonical** highlight
   (`bible: null`, verse range) that paints in every bible; a partial selection saves a bible-specific one with
@@ -396,7 +396,7 @@ Backend (`telos/assistant.py`):
   aligned to `/api/interlinear` by locating each `english` gloss in order in the verse's letters-only stream
   (`alignWords`). KJV/WEB have no word data. **Ctrl+Shift+R** toggles the reverse interlinear under BSB (rows in
   `settings.interRows`).
-- **Library**: import is a path field (backend `POST /library/import {path,title}`; no upload). Book reader linkifies
+- **Library**: import is a path field (backend `POST /library/import {path,title}`) or a file upload (multipart `file`). Book reader linkifies
   `refs` (`pos` + CITE regex length) and shows the original via `/api/library/{id}/file?t=`.
 - **Word lookups** (`word love`, Word Study key field, Go-box `word` suggestions) use `/api/lexicon/search`
   Bible-wide; Strong's numbers pass straight through.

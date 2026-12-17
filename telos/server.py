@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from telos import assistant, factbook, guides, home, library, notes, pdfs, plans, search, textops, userdata
 from telos.books import BOOKS
@@ -16,9 +17,14 @@ from telos.refs import RefError, book_matches, format_ref, parse_ref
 MAX_SUGGEST = 12
 
 
+class UTF8JSONResponse(JSONResponse):
+    """Explicit charset: clients that don't default JSON to UTF-8 (PowerShell 5) otherwise show '“' as 'â€œ'."""
+    media_type = "application/json; charset=utf-8"
+
+
 def create_app(library_db, user_db, token, static_dir=None):
     userdata.init(user_db)
-    app = FastAPI(title="Telos Study", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Telos Study", docs_url=None, redoc_url=None, default_response_class=UTF8JSONResponse)
 
     @app.middleware("http")
     async def check_token(request: Request, call_next):
@@ -142,8 +148,27 @@ def create_app(library_db, user_db, token, static_dir=None):
         return library.resources(db)
 
     @app.post("/api/library/import")
-    def import_pdf(db: Usr, body: dict = Body(...)):
-        return guide_call(pdfs.import_pdf, db, body.get("path"), body.get("title"))
+    async def import_pdf(db: Usr, request: Request):
+        """JSON {path, title?} (local file) or multipart `file` (+ `title`): saved into <data>/books/, then imported."""
+        if not request.headers.get("content-type", "").startswith("multipart/form-data"):
+            body = await request.json()
+            return await run_in_threadpool(guide_call, pdfs.import_pdf, db, body.get("path"), body.get("title"))
+        form = await request.form()
+        f = form.get("file")
+        if not hasattr(f, "read") or not (f.filename or "").lower().endswith(".pdf"):
+            raise HTTPException(400, "Upload a .pdf file as form field 'file'")
+        books = Path(user_db).parent / "books"
+        books.mkdir(parents=True, exist_ok=True)
+        stem, dest, n = Path(Path(f.filename).name).stem, None, 0
+        while dest is None or dest.exists():  # never overwrite an earlier upload
+            n += 1
+            dest = books / (f"{stem}.pdf" if n == 1 else f"{stem} ({n}).pdf")
+        dest.write_bytes(await f.read())
+        try:
+            return await run_in_threadpool(guide_call, pdfs.import_pdf, db, dest, form.get("title"))
+        except HTTPException:
+            dest.unlink(missing_ok=True)
+            raise
 
     @app.delete("/api/library/{bid}", status_code=204)
     def delete_pdf(db: Usr, bid: int):

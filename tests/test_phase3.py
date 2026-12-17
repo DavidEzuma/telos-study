@@ -72,7 +72,9 @@ def client(tmp_path):
            (DAVID, "person", "David", "david_1", 0, {}),
            ("recPaul2", "person", "Paul", "paul_2", 1, {"gender": "Male"}),
            (JERUSALEM, "place", "Jerusalem", "jerusalem_1", 1, {"latitude": "31.77", "longitude": "35.23",
-                                                               "featureType": "City", "dictText": ["[Holy](/x) city"]}),
+                                                               "featureType": "City", "dictText": ["[Holy](/x) city"],
+                                                               "aliases": "Zion, Salem", "otherNames": ["recJebus"]}),
+           ("recJebus", "place", "Jebus", "jebus_1", 0, {}),
            (COUNCIL, "event", "Jerusalem Council", None, 1, {"startDate": "0046", "participants": [PAUL],
                                                             "locations": [JERUSALEM], "sortKey": 46.4})]
     db.executemany("INSERT INTO entities VALUES (?,?,?,?,?,?)", [(*e[:5], json.dumps(e[5])) for e in ent])
@@ -125,6 +127,7 @@ def test_factbook_person(client):
     assert list(secs) == ["summary", "keyverses", "family", "events", "places", "mentions"]
     sm = secs["summary"]["items"][0]
     assert sm["description"] == "Apostle to the Gentiles" and sm["birthPlace"]["key"] == "place:jerusalem_1"
+    assert sm["aliases"] == ["Saul"]
     assert secs["family"]["items"] == [{"key": "person:jesse_1", "kind": "person", "name": "Jesse", "verseCount": 1,
                                         "relation": "father"}]
     assert secs["keyverses"]["items"][0]["display"] == "Acts 15:2"  # most cross-referenced first
@@ -140,6 +143,7 @@ def test_factbook_place_event_lemma_book(client):
     p = client.get("/api/factbook/place:jerusalem_1").json()
     sm = p["sections"][0]["items"][0]
     assert (sm["latitude"], sm["longitude"], sm["description"]) == (31.77, 35.23, "Holy city")
+    assert sm["aliases"] == ["Zion", "Salem", "Jebus"]  # record ids resolved to names
     assert [s["id"] for s in p["sections"]] == ["summary", "keyverses", "events", "people", "mentions"]
     e = client.get(f"/api/factbook/event:{COUNCIL}").json()
     secs = {s["id"]: s["items"] for s in e["sections"]}
@@ -284,6 +288,19 @@ def test_pdf_import(client):
     assert client.delete(f"/api/library/{b['id']}").status_code == 204
     assert client.get("/api/search", params={"kind": "books", "q": "love"}).json()["total"] == 0
     assert client.get("/api/guide/passage/section/library", params={"key": "John 3:17"}).json()["items"] == []
+
+
+def test_pdf_upload(client, tmp_path):
+    up = lambda name, data, **form: client.post("/api/library/import", files={"file": (name, data)}, data=form)
+    assert up("notes.txt", b"hello").status_code == 400
+    assert up("bad.pdf", b"not a pdf").status_code == 400 and not (tmp_path / "books" / "bad.pdf").exists()
+    b = up("sermons.pdf", client.pdf.read_bytes(), title="Uploaded").json()
+    assert (b["title"], b["pages"], b["refs"]) == ("Uploaded", 2, 5)
+    assert b["path"] == str((tmp_path / "books" / "sermons.pdf").resolve())
+    b2 = up("C:\\x\\sermons.pdf", client.pdf.read_bytes()).json()  # same name: kept side by side, no path escape
+    assert b2["path"] == str((tmp_path / "books" / "sermons (2).pdf").resolve()) and b2["title"] == "sermons (2)"
+    assert client.get(f"/api/library/{b['id']}/page/2").json()["text"].startswith("Love one another")
+    assert client.get("/api/library").headers["content-type"] == "application/json; charset=utf-8"
 
 
 # ---------------------------------------------------------------- info + interlinear

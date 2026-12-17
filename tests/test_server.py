@@ -111,8 +111,12 @@ def test_suggest(client):
 
 def test_layouts(client):
     names = [l["name"] for l in get(client, "/api/layouts")]
-    assert len(names) == 6 and "Reading focus" in names
+    assert len(names) == 8 and {"Reading focus", "Research", "Devotional"} <= set(names)
     assert get(client, "/api/layouts/Single Bible")["workspace"] is None
+    r = client.put("/api/layouts/Research", json={"workspace": None, "pinned": True}, headers=H).json()
+    assert r["builtin"] is True and r["pinned"] is True
+    assert client.delete("/api/layouts/Devotional", headers=H).status_code == 403
+    client.put("/api/layouts/Research", json={"workspace": None, "pinned": False}, headers=H)
     body = {"workspace": {"grid": 1}, "linkSets": {"A": {"book": 43, "chapter": 3}, "B": None, "C": None}}
     r = client.put("/api/layouts/Mine", json={**body, "pinned": True}, headers=H).json()
     assert r["workspace"] == {"grid": 1} and r["pinned"] is True

@@ -47,6 +47,17 @@ def cards(db, ids):
     return [_card(rows[i]) for i in dict.fromkeys(ids) if i in rows]
 
 
+def aliases(db, name, *vals):
+    """Alias names from comma-separated strings and Theographic record ids (-> entity names), without the entity's
+    own name or duplicates."""
+    out = []
+    for v in vals:
+        for x in v if isinstance(v, list) else [v]:
+            out += ([c["name"] for c in cards(db, x)] if _ids(x) else
+                    [a.strip() for a in x.split(",")] if isinstance(x, str) else [])
+    return [a for a in dict.fromkeys(out) if a and a != name]
+
+
 def resolve(db, key):
     """Key -> entity dict {key, kind, name, ...}. KeyError if unknown."""
     kind, _, val = (key or "").partition(":")
@@ -163,11 +174,13 @@ def summary(db, e, offset, limit):
     one = lambda f: (cards(db, d.get(f)) or [None])[0]
     item = {"description": _plain(d.get("dictionaryText") or d.get("dictText")), "verseCount": e["verseCount"]}
     if e["kind"] == "person":
-        item |= {"gender": d.get("gender"), "aliases": d.get("alsoCalled"), "birthYear": _year(d.get("birthYear")),
-                 "deathYear": _year(d.get("deathYear")), "birthPlace": one("birthPlace"), "deathPlace": one("deathPlace")}
+        item |= {"gender": d.get("gender"), "aliases": aliases(db, e["name"], d.get("alsoCalled")),
+                 "birthYear": _year(d.get("birthYear")), "deathYear": _year(d.get("deathYear")),
+                 "birthPlace": one("birthPlace"), "deathPlace": one("deathPlace")}
     elif e["kind"] == "place":
         lat, lon = d.get("latitude"), d.get("longitude")
-        item |= {"featureType": d.get("featureType"), "aliases": d.get("aliases") or d.get("otherNames"),
+        item |= {"featureType": d.get("featureType"),
+                 "aliases": aliases(db, e["name"], d.get("aliases"), d.get("otherNames")),
                  "latitude": float(lat) if lat else None, "longitude": float(lon) if lon else None,
                  "partOf": cards(db, d.get("partOf"))}
     else:

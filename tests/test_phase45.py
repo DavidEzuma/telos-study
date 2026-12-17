@@ -197,6 +197,10 @@ def test_home(client, dbs):
     assert h["plans"][0]["due"][0]["refs"][0]["display"] == "Matthew 1–4"
     assert h["recentNotes"][0]["title"] == "Grace" and [l["name"] for l in h["pinnedLayouts"]] == ["Mine"]
     assert h["stats"]["notes"] == 1 and h["stats"]["plans"] == 1
+    client.put("/api/settings", json={"lastRef": "John 3:16"})  # a plain ref also works; still beats the snapshot
+    assert client.get("/api/home").json()["continueReading"] == {"ref": {"book": 43, "chapter": 3, "verse": 16},
+                                                                 "display": "John 3:16", "bible": None,
+                                                                 "source": "settings"}
 
 
 # ---------------------------------------------------------------- assistant: tools

@@ -9,6 +9,7 @@ dependencies = [
     "keyring>=25.7.0",
     "platformdirs>=4.15.1",
     "pypdf>=7.4.0",
+    "python-multipart>=0.0.34",
     "pywebview>=6.2.1",
     "uvicorn>=0.58.0",
 ]

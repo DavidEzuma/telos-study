@@ -1,5 +1,6 @@
 """`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite.
-`telos-import --index` only (re)builds the search + English word indexes of an existing library."""
+`telos-import --index` only (re)builds the search + English word indexes of an existing library;
+`telos-import --entities` only re-imports the Theographic people/places/events."""
 import io
 import json
 import os
@@ -148,19 +149,25 @@ def build_phase2(db):
     sets += [("curated-ot", *s) for s in parallels.parse_curated()]
     db.executemany("INSERT INTO parallels VALUES (?,?,?,?,?,?,?,?)",
                    ((i, r, label, *p) for i, (r, label, ps) in enumerate(sets, 1) for p in ps))
-    print("Theographic people/places/events", flush=True)
     res("theographic", "Theographic Bible Metadata", "entities", "CC BY-SA 4.0",
         "Theographic Bible Metadata, Robert Rouse (github.com/robertrouse/theographic-bible-metadata), CC BY-SA 4.0")
-    data = [json.loads(fetch(theographic.BASE + f + ".json", f"theographic-{f}.json").read_text(encoding="utf-8"))
-            for f in theographic.FILES]
-    entities, links = theographic.parse(*data)
-    db.executemany("INSERT INTO entities VALUES (?,?,?,?,?,?)", entities)
-    db.executemany("INSERT OR IGNORE INTO entity_verses VALUES (?,?,?,?)", links)
+    build_entities(db)
     for cid, (name, _, lic, attribution) in helloao.COMMENTARIES.items():
         print(name, flush=True)
         res(cid, name, "commentary", lic, attribution)
         db.executemany(f"INSERT INTO commentary VALUES ('{cid}',?,?,?,?,?)", helloao.parse(cid, fetch_helloao(cid)))
     build_search(db)
+
+
+def build_entities(db):
+    """Theographic people/places/events -> entities + entity_verses (replaced in place)."""
+    print("Theographic people/places/events", flush=True)
+    data = [json.loads(fetch(theographic.BASE + f + ".json", f"theographic-{f}.json").read_text(encoding="utf-8"))
+            for f in theographic.FILES]
+    entities, links = theographic.parse(*data)
+    db.executescript("DELETE FROM entities; DELETE FROM entity_verses;")
+    db.executemany("INSERT INTO entities VALUES (?,?,?,?,?,?)", entities)
+    db.executemany("INSERT OR IGNORE INTO entity_verses VALUES (?,?,?,?)", links)
 
 
 def build_search(db):
@@ -186,9 +193,9 @@ def build_word_index(db):
 
 
 def main():
-    if "--index" in sys.argv:  # add/refresh the Phase 3 search index of an existing library in place
+    if "--index" in sys.argv or "--entities" in sys.argv:  # refresh part of an existing library in place
         with sqlite3.connect(LIBRARY_DB) as db:
-            build_search(db)
+            (build_search if "--index" in sys.argv else build_entities)(db)
         return 0
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
     tmp = LIBRARY_DB.with_suffix(".building")

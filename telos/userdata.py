@@ -43,7 +43,7 @@ DEFAULT_STYLES = [("Yellow", "#F4D35E", "background", "1"), ("Green", "#A8D5A2",
                   ("Bold red text", "#B03A2E", "text", "7")]
 # Built-ins are placeholders: workspace null -> the frontend constructs them by name (and may PUT over them).
 BUILTINS = ["Single Bible", "Two Bibles side by side", "Bible + Original", "Study (Bible + guide area)",
-            "Three columns", "Reading focus"]
+            "Three columns", "Reading focus", "Research", "Devotional"]
 DEFAULT_SETTINGS = {"theme": "system", "railWide": False, "reducedMotion": "system"}
 EMPTY_LINKS = {"A": None, "B": None, "C": None}
 KEEP_SNAPSHOTS = 10

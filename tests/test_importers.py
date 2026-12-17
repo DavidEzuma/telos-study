@@ -137,6 +137,17 @@ def test_theographic():
     assert links == [("p1", 43, 3, 1), ("p1", 43, 3, 4), ("e1", 43, 3, 1)]
 
 
+
+def test_theographic_clean():
+    # double-encoded UTF-8 (incl. cp1252-undefined \x9d), the source's U+FFFD/U+00A0 for a non-breaking space
+    assert theographic.clean("in â€œthe wildernessâ€\x9d, Paulâ€™s ([2\ufffdSamuel 17:1])\xa0RENÃ†US") == \
+        "in “the wilderness”, Paul’s ([2 Samuel 17:1]) RENÆUS"
+    ok = "Liège, Sfântu, café” “Zion” – é»"  # genuine accents / punctuation are left alone
+    assert theographic.clean(ok) == ok
+    people = [{"id": "p1", "fields": {"displayTitle": "David", "dictText": ["at 1\ufffdSam â€œking"]}}]
+    assert theographic.parse(people, [], [], [])[0][0][5] == '{"displayTitle": "David", "dictText": ["at 1 Sam “king"]}'
+
+
 EUSEBIUS = """<P align="center">CANON I: The Four Gospels</P></B><TABLE><TR>
 <TD><B>Mt</B></TD><TD>Mk</TD><TD>Lk</TD><TD>Jn</TD><TD>&nbsp;</TD><TD>Mt</TD><TD>Mk</TD><TD>Lk</TD><TD>Jn</TD></TR>
 <TR><TD>8</TD><TD>2</TD><TD>7</TD><TD>10</TD><TD>&nbsp;</TD><TD></TD><TD></TD><TD></TD><TD></TD></TR></TABLE>

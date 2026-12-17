@@ -21,7 +21,8 @@ library on first run (importers' `progress` hook drives the step line), starts t
 
 Refresh part of an existing library in place (no full rebuild; flags combine):
 `uv run telos-import --index` (search FTS + word index), `--entities` (Theographic people/places/events),
-`--commentaries` (helloao commentaries: Matthew Henry, JFB, Gill, Tyndale notes), `--esv <pdf>` (the user's own
+`--commentaries` (helloao commentaries: Matthew Henry, JFB, Gill, Tyndale notes), `--topics` (Nave's
+Topical Bible from CCEL, `telos/importers/topics.py`), `--esv <pdf>` (the user's own
 ESV PDF, Crossway journaling-edition layout, `telos/importers/esv.py`; replaces bible `ESV` and its search rows. Personal
 copy: never commit ESV text, not even in tests).
 
@@ -35,6 +36,15 @@ user.sqlite, for experiments: never test against the real `user.sqlite`.
 
 Tests: `uv run pytest` (backend; tests/ builds tiny fixture DBs, no network, Anthropic client mocked) and
 `npm --prefix web run build` (type check). No frontend test suite: smoke the built app in a browser.
+
+## Sync
+
+E2E-encrypted device sync: `telos/sync.py` (key in keyring `telos-study`/`sync-key`, HKDF -> space id / auth token /
+AES-GCM key) through the Worker in `sync-worker/` (`https://sync.ezuma.dev`, KV binding `SPACES`; redeploy:
+`cd sync-worker && npx wrangler deploy`). Synced: notes, highlights, styles, notebooks, passage lists, plans,
+non-built-in layouts, settings (per key, minus `recentStyles`). Rows match by `uid` (layouts by name); triggers from
+`userdata.migrate()` (run by `init()`) fill uids and write `tombstones` on delete, so new write paths only need to keep
+`updated` current. Never log keys or phrases; tests monkeypatch `sync._request` and keyring (`tests/test_sync.py`).
 
 ## Layout
 

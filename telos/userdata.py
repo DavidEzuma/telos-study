@@ -36,7 +36,13 @@ CREATE TABLE IF NOT EXISTS reading_plans(id INTEGER PRIMARY KEY, name TEXT NOT N
     archived INTEGER NOT NULL DEFAULT 0, created TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS assistant_conversations(id INTEGER PRIMARY KEY, title TEXT, model TEXT,
     messages TEXT NOT NULL DEFAULT '[]', created TEXT, updated TEXT);
+-- Sync (telos/sync.py): migrate() adds uid to SYNCED tables, created/updated to highlight_styles, settings.stamps.
+CREATE TABLE IF NOT EXISTS tombstones(tbl TEXT, uid TEXT, deleted TEXT, PRIMARY KEY (tbl, uid));
 """
+# Synced tables matched across devices by uid (layouts by name). Inserts without a uid get a random one (trigger);
+# deletes leave a tombstone (trigger), so every write path is covered.
+SYNCED = ("highlight_styles", "notebooks", "highlights", "notes", "passage_lists", "reading_plans")
+NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')"  # same text as now()
 DEFAULT_STYLES = [("Yellow", "#F4D35E", "background", "1"), ("Green", "#A8D5A2", "background", "2"),
                   ("Blue", "#9CC3E6", "background", "3"), ("Pink", "#F2A7C3", "background", "4"),
                   ("Orange", "#F6B26B", "background", "5"), ("Red underline", "#C0392B", "underline", "6"),
@@ -67,7 +73,30 @@ def init(path):
                        [(n, now(), json.dumps({"workspace": None, "linkSets": EMPTY_LINKS})) for n in BUILTINS])
         if not db.execute("SELECT 1 FROM highlight_styles").fetchone():
             db.executemany("INSERT INTO highlight_styles(name, color, kind, shortcut) VALUES (?,?,?,?)", DEFAULT_STYLES)
+        migrate(db)
     db.close()
+
+
+def migrate(db):
+    """Idempotent sync migration: add missing columns, fill uids of existing rows, create the triggers."""
+    add = {**{t: ["uid"] for t in SYNCED}, "highlight_styles": ["uid", "created", "updated"], "settings": ["stamps"]}
+    for t, cols in add.items():
+        have = {r[1] for r in db.execute(f"PRAGMA table_info({t})")}
+        for c in cols:
+            if c not in have:
+                db.execute(f"ALTER TABLE {t} ADD COLUMN {c} TEXT")
+    for t in SYNCED:
+        db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {t}_uid ON {t}(uid)")
+    for i, (name, *_) in enumerate(DEFAULT_STYLES, 1):  # every device's default styles share uids: no duplicates
+        db.execute("UPDATE OR IGNORE highlight_styles SET uid = ? WHERE uid IS NULL AND name = ?", (f"default-{i}", name))
+    for t in SYNCED:
+        db.execute(f"UPDATE {t} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL")
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_uid AFTER INSERT ON {t} WHEN NEW.uid IS NULL BEGIN "
+                   f"UPDATE {t} SET uid = lower(hex(randomblob(16))) WHERE rowid = NEW.rowid; END")
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_tomb AFTER DELETE ON {t} BEGIN "
+                   f"INSERT OR REPLACE INTO tombstones VALUES ('{t}', OLD.uid, {NOW_SQL}); END")
+    db.execute(f"CREATE TRIGGER IF NOT EXISTS layouts_tomb AFTER DELETE ON layouts WHEN NOT OLD.builtin BEGIN "
+               f"INSERT OR REPLACE INTO tombstones VALUES ('layouts', OLD.name, {NOW_SQL}); END")
 
 
 def _layout(body):
@@ -131,7 +160,11 @@ def get_settings(db):
 
 
 def put_settings(db, patch):
+    """Merge patch over the stored settings; stamps = {key: last written} for sync's per-key last writer wins."""
     merged = {**get_settings(db), **patch}
+    r = db.execute("SELECT stamps FROM settings WHERE id = 1").fetchone()
+    stamps = {**json.loads(r and r["stamps"] or "{}"), **dict.fromkeys(patch, now())}
     with db:
-        db.execute("INSERT OR REPLACE INTO settings VALUES (1, ?)", (json.dumps(merged),))
+        db.execute("INSERT OR REPLACE INTO settings(id, data, stamps) VALUES (1, ?, ?)",
+                   (json.dumps(merged), json.dumps(stamps)))
     return merged

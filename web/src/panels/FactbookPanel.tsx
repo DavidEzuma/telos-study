@@ -2,10 +2,10 @@
 // a lens bar (hidden with one lens), an entity header built from the summary section, and the other sections in
 // the guide section stack (collapsible, "More" pages of 50). Follows word selections of its link set (lemma:G26).
 import type { IDockviewPanelProps } from 'dockview-react'
-import { ArrowLeft, BookMarked, BookOpen, CalendarDays, Compass, ExternalLink, Hash, Languages, MapPin, Search, User } from 'lucide-react'
+import { ArrowLeft, BookMarked, BookOpen, CalendarDays, Compass, ExternalLink, Hash, Languages, MapPin, Search, Tag, User } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { get, setSettings, useStore } from '../store'
+import { get, refKey, setSettings, useStore } from '../store'
 import type { EntityCard, FactbookReport, FactbookSuggestion, PanelParams, RefItem } from '../types'
 import { Segmented } from '../ui/controls'
 import { Handoff, SkeletonLines } from '../ui/effects'
@@ -16,7 +16,7 @@ import { SectionStack } from './GuidePanel'
 import { usePanelParams } from './hooks'
 import { NoteRows, PageRows, RefLink, type SectionProps } from './sections'
 
-const ICON = { person: User, place: MapPin, event: CalendarDays, lemma: Languages, book: BookOpen } as Record<string, typeof User>
+const ICON = { person: User, place: MapPin, event: CalendarDays, lemma: Languages, book: BookOpen, topic: Tag } as Record<string, typeof User>
 const LENS = { biblical: 'Biblical', library: 'Your library' } as Record<string, string>
 
 /** Go to another Factbook entry inside the panel that rendered the link. */
@@ -172,6 +172,10 @@ function Hero({ rep, facts = {}, panelId }: { rep: FactbookReport; facts?: Recor
     add('Testament', facts.testament)
     add('Chapters', facts.chapters)
     add('Verses', facts.verses?.toLocaleString())
+  } else if (rep.kind === 'topic') {
+    add('Subheadings', facts.headings?.toLocaleString())
+    add('References', facts.references?.toLocaleString())
+    add('Source', facts.source)
   }
   const bookNum = rep.kind === 'book' ? Number(rep.key.split(':')[1]) : 0
   const hebrew = rep.kind === 'lemma' && /^H/.test(facts.strongs ?? '')
@@ -276,6 +280,24 @@ const WordStudyLinks = ({ data }: SectionProps) => (
   </div>
 )
 
+/** Nave's subheadings: title (indented by level), its references, then the topics it points to. */
+type Heading = { title: string; level: number; refs: RefItem[]; see: EntityCard[] }
+const Outline = ({ data, panelId }: SectionProps) => (
+  <div className="g-stack tight">
+    {(data.items as Heading[]).map((h, i) => (
+      <div key={i} className="g-xref" style={{ paddingLeft: (h.level - 1) * 14 }}>
+        {h.title && <div className="g-xref-source">{h.title}</div>}
+        {(h.refs.length > 0 || h.see.length > 0) && (
+          <div className="g-reflist">
+            {h.refs.map((r) => <RefLink key={refKey(r.ref)} item={r} panelId={panelId} />)}
+            {h.see.length > 0 && <span className="row-gap"><span className="muted small">See</span>{h.see.map((e) => <Chip key={e.key} e={e} panelId={panelId} />)}</span>}
+          </div>
+        )}
+      </div>
+    ))}
+  </div>
+)
+
 const FB_RENDERERS: Record<string, (p: SectionProps) => React.ReactNode> = {
   keyverses: FbVerses,
   mentions: FbVerses,
@@ -287,6 +309,8 @@ const FB_RENDERERS: Record<string, (p: SectionProps) => React.ReactNode> = {
   bookpeople: Cards,
   bookplaces: Cards,
   wordstudy: WordStudyLinks,
+  outline: Outline,
+  related: Cards,
   yournotes: NoteRows,
   yourcitations: PageRows,
   yourmentions: PageRows,
@@ -322,7 +346,7 @@ function EntryBox({ display, onPick }: { display: string; onPick: (key: string) 
   return (
     <div className="key-field" ref={box} data-editing={q !== null} data-bad={miss}>
       <Search size={14} strokeWidth={1.75} />
-      <input ref={input} value={q ?? display} spellCheck={false} aria-label="Factbook entry" placeholder="Person, place, event, book or word"
+      <input ref={input} value={q ?? display} spellCheck={false} aria-label="Factbook entry" placeholder="Person, place, event, topic, book or word"
         onFocus={(e) => { setQ(display); e.currentTarget.select() }} onBlur={() => setQ(null)}
         onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} />
       <Popover open={q !== null && (items.length > 0 || miss)} anchor={box.current} className="key-suggest">
@@ -344,12 +368,12 @@ function EntryBox({ display, onPick }: { display: string; onPick: (key: string) 
   )
 }
 
-const STARTERS = ['person:Paul', 'person:David', 'place:Jerusalem', 'person:Moses', 'lemma:G26', 'book:45']
+const STARTERS = ['person:Paul', 'person:David', 'place:Jerusalem', 'person:Moses', 'lemma:G26', 'book:45', 'topic:Faith']
 function FactbookHome({ onPick }: { onPick: (key: string) => void }) {
   return (
     <div className="guide-hero">
       <span className="eyebrow">Factbook</span>
-      <h2 className="guide-title">People, places, events and words</h2>
+      <h2 className="guide-title">People, places, events, topics and words</h2>
       <div className="empty">
         <p>Type a name above, select a word in a linked Bible, or start with one of these:</p>
         <div className="chips flat">

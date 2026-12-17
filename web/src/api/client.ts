@@ -1,7 +1,7 @@
 import type {
   Bible, Book, Chapter, FactbookReport, FactbookSuggestion, GuideDesc, GuideKind, Highlight, HighlightStyle, Interlinear, Layout, LayoutMeta,
   Lexicon, LexiconHit, Note, Notebook, ParseResult, PassageList, PassageListMeta, PdfPage, Ref, RefItem, Resource, SearchResult, SearchState, SectionData,
-  Settings, SnapshotMeta, Suggestion, WordInfo,
+  Settings, SnapshotMeta, Suggestion, SyncStatus, WordInfo,
   AssistantStatus, Comparison, ConversationMeta, CopyOpts, CopyResult, HomeData, Plan, PlanGroups, PlanSession, PlanTemplate,
 } from '../types'
 
@@ -158,6 +158,13 @@ export const api = {
   },
   home: (bible: string) => req<HomeData>('GET', `/home?bible=${q(bible)}`),
 
+  // ---- sync (phrases only travel in these bodies) ----
+  syncStatus: () => req<SyncStatus>('GET', '/sync'),
+  syncEnable: () => req<{ phrase: string }>('POST', '/sync/enable'),
+  syncJoin: (phrase: string) => req<SyncStatus>('POST', '/sync/join', { phrase }),
+  syncNow: () => req<SyncStatus>('POST', '/sync/now'),
+  syncPhrase: () => req<{ phrase: string }>('GET', '/sync/phrase'),
+  syncOff: () => req<void>('DELETE', '/sync'),
   // ---- Phase 5: assistant ----
   assistantStatus: () => req<AssistantStatus>('GET', '/assistant/status'),
   assistantLogin: () => req<{ started: boolean }>('POST', '/assistant/login'),

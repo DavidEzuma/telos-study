@@ -178,6 +178,7 @@ export async function handle(method: string, path: string, body?: unknown): Prom
     case 'PUT settings':
       db.settings = { ...db.settings, ...(body as object) }
       return save()
+    case 'GET sync': return { on: false, lastSync: null, error: null, running: false }
   }
   throw new Error(`mock: unhandled ${method} ${path}`)
 }

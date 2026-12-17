@@ -1,6 +1,7 @@
 """`telos-import`: download open datasets (cached in <data>/downloads) and build <data>/library.sqlite.
 `telos-import --index` only (re)builds the search + English word indexes of an existing library;
-`telos-import --entities` / `--commentaries` only re-import the Theographic people/places/events / commentaries;
+`telos-import --entities` / `--commentaries` / `--topics` only re-import the Theographic people/places/events /
+commentaries / Nave's topics;
 `telos-import --normalize` only NFC-normalises the lemma columns;
 `telos-import --esv <pdf>` (re)imports the ESV from the user's own PDF (see importers/esv.py)."""
 import io
@@ -15,7 +16,7 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-from telos.importers import bsb, ebible, esv, helloao, openbible, parallels, stepbible, theographic
+from telos.importers import bsb, ebible, esv, helloao, openbible, parallels, stepbible, theographic, topics
 from telos.paths import DOWNLOADS, LIBRARY_DB
 
 SCHEMA = """
@@ -124,7 +125,7 @@ progress = _print_step  # one call per build step; the app swaps in its launch s
 
 def step_count():
     """How many progress() calls a full build makes."""
-    return 10 + len(ebible.SOURCES) + len(helloao.COMMENTARIES)
+    return 11 + len(ebible.SOURCES) + len(helloao.COMMENTARIES)
 
 
 def build(db):
@@ -177,6 +178,7 @@ def build_phase2(db):
     res("theographic", "Theographic Bible Metadata", "entities", "CC BY-SA 4.0",
         "Theographic Bible Metadata, Robert Rouse (github.com/robertrouse/theographic-bible-metadata), CC BY-SA 4.0")
     build_entities(db)
+    build_topics(db)
     for cid, (name, _, lic, attribution) in helloao.COMMENTARIES.items():
         res(cid, name, "commentary", lic, attribution)
     build_commentaries(db)
@@ -192,6 +194,29 @@ def build_entities(db):
     db.executescript("DELETE FROM entities; DELETE FROM entity_verses;")
     db.executemany("INSERT INTO entities VALUES (?,?,?,?,?,?)", entities)
     db.executemany("INSERT OR IGNORE INTO entity_verses VALUES (?,?,?,?)", links)
+
+
+def build_topics(db):
+    """Nave's Topical Bible -> topics + topic_verses (replaced in place). topic_verses.section indexes the topic's
+    data list of subheadings [{title, level, see: [slug]}]; a row is one reference (verse 0 = whole chapter)."""
+    progress("Topics")
+    db.execute("INSERT OR REPLACE INTO resources VALUES (?,?,?,?,?)", (
+        "naves", "Nave's Topical Bible", "topics", PD,
+        "Nave's Topical Bible, Orville J. Nave (1896), public domain; ThML edition from the Christian Classics "
+        "Ethereal Library (ccel.org)"))
+    db.executescript("""DROP TABLE IF EXISTS topics; DROP TABLE IF EXISTS topic_verses;
+        CREATE TABLE topics(id INTEGER PRIMARY KEY, name TEXT, slug TEXT UNIQUE, ref_count INTEGER, data TEXT);
+        CREATE TABLE topic_verses(topic INTEGER, section INTEGER, book INTEGER, chapter INTEGER, verse INTEGER,
+                                  end_chapter INTEGER, end_verse INTEGER);
+        CREATE INDEX topic_verses_topic ON topic_verses(topic, section);
+        CREATE INDEX topic_verses_ref ON topic_verses(book, chapter);""")
+    for i, (name, slug, secs) in enumerate(topics.parse(fetch(topics.URL, "naves-topical-bible.xml")
+                                                        .read_text(encoding="utf-8")), 1):
+        db.execute("INSERT INTO topics VALUES (?,?,?,?,?)", (i, name, slug, sum(len(s["refs"]) for s in secs),
+                                                            json.dumps([{k: s[k] for k in ("title", "level", "see")}
+                                                                        for s in secs], ensure_ascii=False)))
+        db.executemany("INSERT INTO topic_verses VALUES (?,?,?,?,?,?,?)",
+                       ((i, j, *r) for j, s in enumerate(secs) for r in s["refs"]))
 
 
 def build_commentaries(db):
@@ -241,7 +266,7 @@ def build_word_index(db):
 
 def main():
     parts = {"--index": build_search, "--entities": build_entities, "--commentaries": build_commentaries,
-             "--normalize": normalize_lemmas}
+             "--topics": build_topics, "--normalize": normalize_lemmas}
     if "--esv" in sys.argv:
         i = sys.argv.index("--esv") + 1
         if i >= len(sys.argv) or not os.path.isfile(sys.argv[i]):
@@ -263,7 +288,8 @@ def main():
         for bid, n in db.execute("SELECT bible, count(*) FROM verses GROUP BY bible"):
             t = db.execute("SELECT count(*) FROM tokens WHERE bible=?", (bid,)).fetchone()[0]
             print(f"  {bid}: {n} verses, {t} tokens")
-        for t in ("lexicon", "bsb_words", "xrefs", "parallels", "entities", "entity_verses", "commentary"):
+        for t in ("lexicon", "bsb_words", "xrefs", "parallels", "entities", "entity_verses", "commentary", "topics",
+                  "topic_verses"):
             print(f"  {t}: {db.execute(f'SELECT count(*) FROM {t}').fetchone()[0]} rows")
     finally:
         db.close()

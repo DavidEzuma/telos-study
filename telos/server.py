@@ -10,7 +10,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Respo
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from telos import assistant, factbook, guides, home, library, notes, pdfs, plans, search, textops, userdata
+from telos import assistant, factbook, guides, home, library, notes, pdfs, plans, search, sync, textops, userdata
 from telos.books import BOOKS
 from telos.refs import RefError, book_matches, format_ref, parse_ref
 
@@ -344,6 +344,42 @@ def create_app(library_db, user_db, token, static_dir=None):
                 ldb.close()
                 udb.close()
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    # ------------------------------------------------------------ Sync (telos/sync.py): phrases only enter here
+
+    def keyring_call(fn, *args):
+        try:
+            return guide_call(fn, *args)
+        except sync.keyring.errors.KeyringError:
+            raise HTTPException(500, "No system keyring available")
+
+    @app.get("/api/sync")
+    def sync_status():
+        return sync.status()
+
+    @app.post("/api/sync/enable")
+    def sync_enable():
+        return {"phrase": keyring_call(sync.enable, user_db)}
+
+    @app.post("/api/sync/join")
+    def sync_join(body: dict = Body(...)):
+        try:
+            return keyring_call(sync.join, user_db, body.get("phrase"))
+        except (OSError, RuntimeError) as e:  # network / server
+            raise HTTPException(502, f"Could not reach the sync server: {e}")
+
+    @app.post("/api/sync/now")
+    def sync_now():
+        return sync.run(user_db)
+
+    @app.get("/api/sync/phrase")
+    def sync_phrase():
+        return {"phrase": found(sync.phrase())}
+
+    @app.delete("/api/sync", status_code=204)
+    def sync_off():
+        sync.disable()
+        return Response(status_code=204)
 
     @app.get("/api/layouts")
     def layouts(db: Usr):

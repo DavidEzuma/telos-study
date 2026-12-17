@@ -1,7 +1,8 @@
 """Factbook: one report per entity key; sections filtered by lens like the Logos client does.
 
-Keys: person:<slug>, place:<slug>, event:<Theographic record id>, lemma:<Strong's>, book:<1-66>. person/place/event
-also accept a record id or a plain name ('person:Paul' -> the Paul with the most verses).
+Keys: person:<slug>, place:<slug>, event:<Theographic record id>, lemma:<Strong's>, book:<1-66>, topic:<slug> (Nave's).
+person/place/event also accept a record id or a plain name ('person:Paul' -> the Paul with the most verses); topic a
+plain name ('topic:Faith').
 Lenses: a section lists the lenses it belongs to (None = every lens). A lens survives with >= 2 non-empty sections;
 the lens bar is the surviving list (the client hides it when it has one entry).
 Paging: first page 5 items, More pages of 50 (GET .../section/{id}?offset=5&limit=50), guides' limit+2 rule.
@@ -39,6 +40,10 @@ def _card(r):
             "verseCount": r["verse_count"]}
 
 
+def _topic_card(r):
+    return {"key": f"topic:{r['slug']}", "kind": "topic", "name": r["name"], "verseCount": r["ref_count"]}
+
+
 def cards(db, ids):
     """Entity cards for Theographic record ids, in the given order."""
     ids = _ids(ids)
@@ -72,6 +77,10 @@ def resolve(db, key):
         lex = library.has(db, "lexicon") and library.lexicon(db, val)
         if lex:
             return {"key": f"lemma:{lex['strongs']}", "kind": "lemma", "name": lex["lemma"], "lexicon": lex}
+    elif kind == "topic" and library.has(db, "topics"):
+        r = db.execute("SELECT * FROM topics WHERE slug=? OR name=? COLLATE NOCASE", (val, val)).fetchone()
+        if r:
+            return {**_topic_card(r), "id": r["id"], "data": json.loads(r["data"])}
     elif kind == "book":
         try:
             b = book(int(val)) if val.isdigit() and 1 <= int(val) <= 66 else book(find_book(val))
@@ -102,16 +111,21 @@ def _detail(db, r):
 
 
 def suggest(db, q):
-    """Disambiguation list: people/places/events by name (exact first, then most verses), books, lemmas."""
+    """Disambiguation list: people/places/events by name (exact first, then most verses), up to 4 topics (same
+    order, by references), books, lemmas."""
     q = library.nfc(q.strip())
     if not q:
         return []
-    out = []
+    out, like = [], (f"{q}%", f"% {q}%", q)
+    topics = [{**_topic_card(r), "detail": f"Topic (Nave's) · {r['ref_count']:,} reference{'s' * (r['ref_count'] != 1)}"}
+              for r in db.execute("SELECT * FROM topics WHERE name LIKE ? OR name LIKE ? ORDER BY name = ? "
+                                  "COLLATE NOCASE DESC, ref_count DESC LIMIT 4", like)] if library.has(db, "topics") else []
     if library.has(db, "entities"):
         for r in db.execute("SELECT * FROM entities WHERE verse_count > 0 AND (name LIKE ? OR name LIKE ?) "
                             "ORDER BY name = ? COLLATE NOCASE DESC, verse_count DESC LIMIT ?",
-                            (f"{q}%", f"% {q}%", q, MAX_SUGGEST)):
+                            (*like, MAX_SUGGEST - len(topics))):
             out.append({**_card(r), "detail": _detail(db, r)})
+    out = sorted(out + topics, key=lambda s: s["name"].lower() != q.lower())  # exact names of any kind first
     out += [{"key": f"book:{b.num}", "kind": "book", "name": b.name, "detail": f"Book of the Bible · {b.chapters} "
              f"chapter{'s' * (b.chapters > 1)}"} for b in book_matches(q)[:3]]
     if library.has(db, "lexicon"):
@@ -160,9 +174,12 @@ def _plain(t):
     return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t or "").strip(" =")
 
 
-@section("summary", "Summary", ("person", "place", "event", "lemma", "book"), None)
+@section("summary", "Summary", ("person", "place", "event", "lemma", "book", "topic"), None)
 def summary(db, e, offset, limit):
     """One item of facts about the entity (shown in every lens)."""
+    if e["kind"] == "topic":
+        return page([{"headings": sum(1 for s in e["data"] if s["title"]), "references": e["verseCount"],
+                      "source": "Nave's Topical Bible"}], offset, limit)
     if e["kind"] == "lemma":
         lex = e["lexicon"]
         return page([{**lex, "excerpt": guides._plain(lex["definition"], 1000)}], offset, limit)
@@ -274,6 +291,32 @@ section("bookplaces", "Places in this Book", ("book",))(_in_book("place"))
 section("bookevents", "Events in this Book", ("book",))(_in_book("event"))
 
 
+@section("outline", "Outline", ("topic",))
+def outline(db, e, offset, limit):
+    """The topic's subheadings in source order, each with its references and 'see' topics."""
+    res = page(list(enumerate(e["data"])), offset, limit)
+    refs = {}
+    for r in db.execute("SELECT * FROM topic_verses WHERE topic = ? AND section IN (SELECT value FROM json_each(?)) "
+                        "ORDER BY rowid", (e["id"], json.dumps([i for i, _ in res["items"]]))):
+        ref = make_ref(r["book"], r["chapter"], r["verse"], r["end_chapter"], r["end_verse"])
+        refs.setdefault(r["section"], []).append({"ref": ref, "display": format_ref(ref)})
+    res["items"] = [{"title": s["title"], "level": s["level"], "refs": refs.get(i, []), "see": _topic_cards(db, s["see"])}
+                    for i, s in res["items"]]
+    return res
+
+
+def _topic_cards(db, slugs):
+    rows = {r["slug"]: r for r in db.execute("SELECT * FROM topics WHERE slug IN (SELECT value FROM json_each(?))",
+                                             (json.dumps(slugs),))}
+    return [_topic_card(rows[s]) for s in slugs if s in rows]
+
+
+@section("related", "Related Topics", ("topic",))
+def related(db, e, offset, limit):
+    """Topics the subheadings point to ('See ...'), first mention order."""
+    return page(_topic_cards(db, list(dict.fromkeys(x for s in e["data"] for x in s["see"]))), offset, limit)
+
+
 @section("wordstudy", "Bible Word Study", ("lemma",))
 def wordstudy(db, e, offset, limit):
     """Links into the Word Study guide's sections for this lemma."""
@@ -313,7 +356,7 @@ def your_citations(db, e, offset, limit):
     return res
 
 
-@section("yourmentions", "Your Books: Mentions", ("person", "place", "event", "book", "lemma"), ("library",))
+@section("yourmentions", "Your Books: Mentions", ("person", "place", "event", "book", "lemma", "topic"), ("library",))
 def your_mentions(db, e, offset, limit):
     """PDF pages containing the entity's name as a phrase, best match first."""
     if not library.has(db, "pdf_fts"):

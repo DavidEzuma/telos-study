@@ -336,12 +336,24 @@ export function MoreButton({ busy, onClick, inline }: { busy: boolean; onClick: 
   )
 }
 
+/** Nave's topics citing the passage; a chip opens the topic in the Factbook. */
+const Topics = ({ data }: SectionProps) => (
+  <div className="chips flat">
+    {data.items.map((t: { key: string; name: string; count: number }) => (
+      <button key={t.key} className="chip action" title={`${t.count} reference${t.count === 1 ? '' : 's'} here`} onClick={() => openFactbook(t.key)}>
+        <BookMarked size={12} strokeWidth={1.75} />{t.name}
+      </button>
+    ))}
+  </div>
+)
+
 export const RENDERERS: Record<string, (p: SectionProps) => ReactNode> = {
   commentaries: Commentaries,
   crossrefs: CrossRefs,
   parallels: Parallels,
   keywords: WordRows,
   entities: Entities,
+  topics: Topics,
   definition: Definition,
   translation: Translation,
   books: Books,

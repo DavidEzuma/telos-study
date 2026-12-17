@@ -42,6 +42,9 @@ def start_server(dev):
         time.sleep(0.05)
     if not server.started:
         raise RuntimeError(f"The library service could not start on port {port}.")
+    from telos import sync
+
+    threading.Thread(target=sync.loop, args=(USER_DB,), daemon=True).start()  # no-op until sync is turned on
     url = f"http://localhost:5173/?t={token}" if dev else f"http://127.0.0.1:{port}/?t={token}"
     print(f"Telos Study API on http://127.0.0.1:{port}  ->  {url}")
     return url
@@ -114,6 +117,9 @@ def main():
             while True:
                 time.sleep(3600)
         except KeyboardInterrupt:
+            from telos import sync
+
+            sync.final(USER_DB)
             return 0
 
     import webview
@@ -125,6 +131,10 @@ def main():
                                                 width=1400, height=900, min_size=(900, 600), background_color="#5B3CF5")
     # From source the title bar would show python.exe's icon; the packaged exe carries this one itself.
     webview.start(boot, (window, api, args.dev), icon=str(splash.HERE / "icon.ico"))
+    if api._url:  # the app ran: one last sync of this session's edits
+        from telos import sync
+
+        sync.final(USER_DB)
     return 0
 
 

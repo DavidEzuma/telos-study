@@ -89,7 +89,7 @@ def test_keys():
 def test_describe(db):
     d = guides.describe(db, "passage", "John 3:16")
     assert d["title"] == "John 3:16"
-    assert [s["id"] for s in d["sections"]] == guides.GUIDES["passage"]
+    assert [s["id"] for s in d["sections"]] == [x for x in guides.GUIDES["passage"] if x != "topics"]  # no topic tables
     assert guides.describe(db, "word", "G26")["title"] == "ἀγάπη (G0026)"
     with pytest.raises(KeyError):
         guides.describe(db, "topic", "x")

@@ -113,6 +113,8 @@ export type HomeData = {
   pinnedLayouts: LayoutMeta[]
   stats: { bibles: number; commentaries: number; pdfs: number; notes: number; highlights: number; plans: number }
 }
+/** GET /api/sync (and the result of join / now; `changed` = this device's data changed) */
+export type SyncStatus = { on: boolean; lastSync: string | null; error: string | null; running: boolean; changed?: boolean }
 export type AssistantStatus = {
   signedIn: boolean; method: 'ant' | 'apikey' | null
   account: { organization?: string; email?: string; workspace?: string; profile?: string } | null
@@ -137,7 +139,7 @@ export type SearchResult = {
 }
 export type FactbookSuggestion = { key: string; kind: string; name: string; detail: string; verseCount?: number }
 export type FactbookReport = { key: string; kind: string; name: string; lens: string; lenses: string[]; sections: SectionData[] }
-export type EntityCard = { key: string; kind: 'person' | 'place' | 'event'; name: string; verseCount: number; relation?: string; date?: string; count?: number }
+export type EntityCard = { key: string; kind: 'person' | 'place' | 'event' | 'topic'; name: string; verseCount: number; relation?: string; date?: string; count?: number }
 
 export type HighlightKind = 'background' | 'underline' | 'text'
 export type HighlightStyle = { id: number; name: string; color: string; kind: HighlightKind; shortcut: string; palette: string }

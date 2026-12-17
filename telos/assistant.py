@@ -85,8 +85,8 @@ TOOLS = [
           "books use it. Call this for word meanings.",
           {"strongs_or_lemma": {**S, "description": "Strong's number (G26, H2617) or a lemma/transliteration/gloss"}},
           ["strongs_or_lemma"]),
-    _tool("factbook_lookup", "Factbook entry for a biblical person, place, event, book or lemma: summary, family, "
-          "events, key verses. Call this for who/where/when questions.", {"query": S}, ["query"]),
+    _tool("factbook_lookup", "Factbook entry for a biblical person, place, event, book, lemma or topic (Nave's): "
+          "summary, family, events, key verses, topic subheadings. Call this for who/where/when questions.", {"query": S}, ["query"]),
     _tool("search_library", "Full-text search of the user's imported PDF books. Call this when the user's own "
           "books may address the question.", {"query": S}, ["query"]),
     _tool("list_notes", "The user's own notes anchored to a passage (read-only).", {"ref": S}, ["ref"]),

@@ -1,0 +1,10 @@
+// Telos Study sync relay. Deploy: `npx wrangler deploy` from this folder. Free plan; no secrets (the server stores
+// only ciphertext and SHA-256 hashes of auth tokens).
+{
+  "name": "telos-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2025-06-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "sync.ezuma.dev", "custom_domain": true }],
+  "kv_namespaces": [{ "binding": "SPACES" }]
+}

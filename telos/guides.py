@@ -15,7 +15,7 @@ from telos.refs import RefError, format_ref, make_ref, parse_ref, span
 
 SECTIONS = {}
 GUIDES = {
-    "passage": ["commentaries", "crossrefs", "parallels", "keywords", "entities", "notes", "library"],
+    "passage": ["commentaries", "crossrefs", "parallels", "keywords", "entities", "topics", "notes", "library"],
     "word": ["definition", "translation", "books", "forms", "related", "verses"],
 }
 XREF_INLINE = 5  # targets shown per source verse before "More" (notes: top 5 + "all")
@@ -214,6 +214,18 @@ def entities(db, k, offset, limit):
         _rng(k)).fetchall()
     return page([{"id": r["id"], "kind": r["kind"], "name": r["name"], "slug": r["slug"], "count": r["n"],
                   "verseCount": r["verse_count"]} for r in rows], offset, limit)
+
+
+@section("topics", "Topics", "passage", ("topics", "topic_verses"))
+def topics(db, k, offset, limit):
+    """Nave's topics citing a reference that overlaps the passage, most citations first."""
+    rows = db.execute(
+        "SELECT t.slug, t.name, t.ref_count, count(*) n FROM topic_verses v JOIN topics t ON t.id = v.topic "
+        "WHERE v.book = ? AND v.chapter <= ? AND v.end_chapter >= ? AND v.chapter*1000+v.verse <= ? "
+        "AND v.end_chapter*1000+v.end_verse >= ? GROUP BY t.id ORDER BY n DESC, t.ref_count DESC, t.name",
+        (k["book"], k["c2"], k["c1"], k["hi"], k["lo"])).fetchall()
+    return page([{"key": f"topic:{r['slug']}", "name": r["name"], "count": r["n"], "verseCount": r["ref_count"]}
+                 for r in rows], offset, limit)
 
 
 EMPTY = {"items": [], "total": 0, "more": False}

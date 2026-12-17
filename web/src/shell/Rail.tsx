@@ -1,20 +1,20 @@
 // Left rail (narrow / wide) and its origin-aware flyouts: Bibles, Layouts, Settings.
 import {
-  BookMarked, BookOpen, CalendarCheck, Compass, Copy, GitCompareArrows, Home, Info, Languages, LayoutGrid, Library, ListOrdered, PanelLeftClose,
-  PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Sparkles, StickyNote, TextSearch, Trash2,
+  BookMarked, BookOpen, CalendarCheck, Compass, Copy, GitCompareArrows, Home, Info, KeyRound, Languages, LayoutGrid, Library, ListOrdered,
+  PanelLeftClose, PanelLeftOpen, Pencil, PowerOff, RotateCcw, Search, Settings as SettingsIcon, Sparkles, StickyNote, TextSearch, Trash2,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
-import { usingMock } from '../api/client'
+import { useEffect, useRef, useState } from 'react'
+import { api, usingMock } from '../api/client'
 import { StyleManager } from '../panels/NotesPanel'
-import { fmtRef, openGo, setFlyout, setSettings, useStore, type Flyout } from '../store'
-import type { LayoutMeta, PanelKind } from '../types'
+import { bumpMarks, fmtRef, loadNotebooks, loadStyles, openGo, set, setFlyout, setSettings, useStore, type Flyout } from '../store'
+import type { LayoutMeta, PanelKind, SyncStatus } from '../types'
 import { HoldButton, ProgressButton, Segmented, Toggle } from '../ui/controls'
 import { LiquidHeart } from '../ui/effects'
 import { GlideIndicator } from '../ui/GlideIndicator'
 import { Popover } from '../ui/Popover'
 import {
-  currentRef, deleteLayout, loadLayout, openAssistant, openBible, openCompare, openCopy, openGuide, openHome, openTool, renameLayout, restoreLast,
-  saveLayout, togglePin,
+  currentRef, deleteLayout, loadLayout, openAssistant, openBible, openCompare, openCopy, openGuide, openHome, openTool, refreshLayouts, renameLayout,
+  restoreLast, saveLayout, togglePin,
 } from '../workspace'
 
 const ITEMS = [
@@ -219,9 +219,90 @@ function SettingsFlyout() {
         <span>Reduce motion<small>{s.reducedMotion === 'on' ? 'Animations are off' : 'Follows your system setting'}</small></span>
         <Toggle label="Reduce motion" checked={s.reducedMotion === 'on'} onChange={(on) => setSettings({ reducedMotion: on ? 'on' : 'system' })} />
       </div>
+      <SyncSection />
       <div className="menu-title">Highlight styles</div>
       <StyleManager />
       <p className="muted small pad">Telos Study · Phase 5{usingMock ? ' · mock data' : ''}</p>
     </div>
+  )
+}
+
+/** End-to-end-encrypted sync (telos/sync.py). The phrase is shown only right after turning sync on, or on request. */
+function SyncSection() {
+  const [st, setSt] = useState<SyncStatus | null>(null)
+  const [phrase, setPhrase] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [joinOpen, setJoinOpen] = useState(false)
+  const [input, setInput] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => { api.syncStatus().then(setSt, () => {}) }, [])
+  const act = async <T,>(fn: () => Promise<T>) => {
+    setError('')
+    try { return await fn() } catch (e) { setError((e as Error).message); throw e }
+  }
+  const synced = (s: SyncStatus) => {
+    setSt(s)
+    if (!s.changed) return
+    loadStyles(); loadNotebooks(); bumpMarks(); refreshLayouts().catch(() => {})
+    api.settings().then((x) => set((p) => ({ settings: { ...p.settings, ...x } })), () => {})
+  }
+  if (!st) return null
+  const when = st.running ? 'Syncing…' : st.lastSync ? `Last synced ${new Date(st.lastSync).toLocaleString()}` : 'Not synced yet'
+  return (
+    <>
+      <div className="menu-title">Sync</div>
+      {st.on ? (
+        <>
+          <div className="setting">
+            <span>Sync between devices<small>{when}</small></span>
+            <ProgressButton onClick={() => act(api.syncNow).then(synced)}>Sync now</ProgressButton>
+          </div>
+          <div className="setting">
+            <span>Sync phrase<small>Enter it on your other devices</small></span>
+            <button className="btn" onClick={() => (phrase ? setPhrase('') : act(api.syncPhrase).then((r) => setPhrase(r.phrase), () => {}))}>
+              <KeyRound size={14} strokeWidth={1.75} />{phrase ? 'Hide phrase' : 'Show phrase'}
+            </button>
+          </div>
+          <div className="setting">
+            <span>Turn off<small>Forgets the phrase on this device; your data stays</small></span>
+            <HoldButton label="Turn off sync" onConfirm={() => act(api.syncOff).then(() => { setPhrase(''); setSt({ ...st, on: false, lastSync: null, error: null }) }, () => {})}>
+              <PowerOff size={14} strokeWidth={1.75} />
+            </HoldButton>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="setting">
+            <span>Sync between devices<small>Notes, highlights, plans, lists, layouts and settings, end-to-end encrypted</small></span>
+            <ProgressButton onClick={() => act(api.syncEnable).then((r) => {
+              setPhrase(r.phrase)
+              setSt({ ...st, on: true })
+              setTimeout(() => api.syncStatus().then(setSt, () => {}), 3000) // the first upload runs in the background
+            })}>Turn on sync</ProgressButton>
+          </div>
+          <div className="pad">
+            <button className="link-btn" aria-expanded={joinOpen} onClick={() => setJoinOpen(!joinOpen)}><KeyRound size={14} strokeWidth={1.75} />Join with a phrase</button>
+          </div>
+          {joinOpen && (
+            <div className="key-form pad">
+              <input className="input" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX-…" aria-label="Sync phrase"
+                value={input} onChange={(e) => setInput(e.target.value)} />
+              <ProgressButton disabled={!input.trim()} onClick={() => act(() => api.syncJoin(input)).then((s) => { setInput(''); setJoinOpen(false); synced(s) })}>Join</ProgressButton>
+              <p className="muted small">The phrase shown on the device where you turned sync on.</p>
+            </div>
+          )}
+        </>
+      )}
+      {phrase && (
+        <div className="key-form pad">
+          <code className="mono">{phrase}</code>
+          <button className="btn" onClick={() => navigator.clipboard.writeText(phrase).then(() => setCopied(true), () => {})}>
+            <Copy size={14} strokeWidth={1.75} />{copied ? 'Copied' : 'Copy'}
+          </button>
+          <p className="muted small">Keep this phrase safe and private: anyone who has it can read your synced data. If you lose it, the synced copy cannot be recovered (the data on this device is not affected).</p>
+        </div>
+      )}
+      {(error || (st.on && st.error)) && <p className="danger small pad">{error || st.error}</p>}
+    </>
   )
 }

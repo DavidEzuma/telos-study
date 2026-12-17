@@ -66,8 +66,8 @@ def _crud(table, cols, fix=lambda body: body):
     return get, create, update, delete
 
 
-get_style, create_style, update_style, delete_style = _crud(
-    "highlight_styles", ("name", "color", "kind", "shortcut", "palette"))  # bad kind / missing name: IntegrityError
+get_style, create_style, update_style, delete_style = _crud(  # bad kind / missing name: IntegrityError
+    "highlight_styles", ("name", "color", "kind", "shortcut", "palette"), lambda b: {**b, "updated": now()})
 get_notebook, create_notebook, update_notebook, delete_notebook = _crud(
     "notebooks", ("name", "palette"), lambda b: {**b, "updated": now()})
 

@@ -13,7 +13,7 @@ Original visual design (no Logos/Faithlife names, icons, colors or assets).
 - **Bibles**: BSB, KJV, WEB, TAHOT (Hebrew), TAGNT (Greek) with word tooltips; reverse interlinear under BSB.
 - **Guides**: Passage Guide (commentaries, cross references, parallels, key words, people/places/events, your notes,
   library hits) and Bible Word Study (definition, translations, books, forms, related words, verses).
-- **Factbook**: people, places, events (Theographic) and lemmas, with aliases and verse lists.
+- **Factbook**: people, places, events (Theographic), topics (Nave's Topical Bible) and lemmas, with aliases and verse lists.
 - **Search**: Bible / Morph / Books (imported PDFs); Verses, Aligned, Grid, Analysis and Charts views; save as Passage List.
 - **Notes & highlights**: canonical or bible-specific highlights, styles with shortcuts, notes in notebooks, Passage Lists.
 - **Library**: PDF import with full-text search and automatic Bible-reference tagging; Information panel.
@@ -51,7 +51,7 @@ UX research backing this spec: `C:/Users/David/Documents/Logos_UX_Research_20261
 3. **Library** — Factbook (Biblical + Library lenses, Theographic data), Search panel (Bible / Books / Morph; views Verses, Aligned, Grid, Analysis, Charts; Save as Passage List), notes + highlights, PDF import (FTS5 + auto Bible-reference tagging), Info panel, reverse interlinear.
 4. **Tools** — reading plans, passage lists, text comparison, copy verses, visual copy, home dashboard cards.
 5. **Assistant** — Claude panel (see Assistant below).
-Out of scope: sermon builder, atlas, timeline, canvas, workflows, courses, device sync (later), installer (later).
+Out of scope: sermon builder, atlas, timeline, canvas, workflows, courses, installer (later). (Device sync: `telos/sync.py`, see README.)
 
 ## Stack
 
@@ -126,8 +126,10 @@ xrefs(book, chapter, verse, to_book, to_chapter, to_verse, to_end_chapter, to_en
 parallels(set_id, resource, label, book, chapter, verse, end_chapter, end_verse)  -- one row per passage of a set
 entities(id TEXT PRIMARY KEY, kind TEXT, name TEXT, slug TEXT, verse_count INTEGER, data TEXT)  -- person|place|event; data = Theographic fields JSON (link fields hold entity ids) for the Phase 3 Factbook
 entity_verses(entity, book, chapter, verse)
+topics(id INTEGER PRIMARY KEY, name, slug UNIQUE, ref_count, data)  -- Nave's; data = [{title, level 1-3, see: [slug]}] subheadings
+topic_verses(topic, section, book, chapter, verse, end_chapter, end_verse)  -- one row per reference; section = index into data; verse 0 = whole chapter
 bsb_words(book, chapter, verse, pos, strongs, english)                  -- strongs = base number (H0430, G0026)
--- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library; `--entities` / `--commentaries` re-import Theographic / commentaries)
+-- Phase 3 (`telos-import --index` adds/rebuilds these in an existing library; `--entities` / `--commentaries` / `--topics` re-import Theographic / commentaries / Nave's topics)
 verses_fts USING fts5(text, bible UNINDEXED, book UNINDEXED, chapter UNINDEXED, verse UNINDEXED)  -- unicode61, diacritics folded
 bsb_english(word, strongs, n, PRIMARY KEY(word, strongs))               -- lowercased words of bsb_words.english -> rendering count
 ```
@@ -167,7 +169,7 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `GET /api/guide/{guide}?key=...` | `{guide, key, title, sections: [{id, title, limit}]}` — ordered sections whose data is present. `guide`: `passage` (key = reference, e.g. `John 3:16-18`) or `word` (key = Strong's, `G26`, `H157`, `H2617A`). Bad key → 400, unknown guide → 404 |
 | `GET /api/guide/{guide}/section/{id}?key=...&offset=0&limit=` | `{id, title, offset, limit, items, total, more, ...extra}` (see Guide engine). Unknown section → 404 |
 | `GET /api/xrefs?ref=...&offset=0&limit=5` | `{items: [{ref, display, votes, text}], total, more}` — all cross references of a ref (targets merged across its verses, votes summed); backs "More" inside a Cross References group |
-| `GET /api/factbook/suggest?q=` | `[{key, kind: person\|place\|event\|book\|lemma, name, detail, verseCount?}]` — people/places/events by name (exact first, then most verses), books, lemmas (Strong's, lemma, translit or gloss); max 12 |
+| `GET /api/factbook/suggest?q=` | `[{key, kind: person\|place\|event\|topic\|book\|lemma, name, detail, verseCount?}]` — people/places/events and topics by name (exact first, then most verses), books, lemmas (Strong's, lemma, translit or gloss); max 12 |
 | `GET /api/factbook/{key}?lens=biblical\|library` | `{key (canonical), kind, name, lens, lenses: [surviving], sections: [{id, title, offset, limit: 5, items, total, more}]}` — unknown key → 404 |
 | `GET /api/factbook/{key}/section/{id}?offset=5&limit=50` | one page of one section |
 | `GET /api/search?kind=bible\|morph\|books&q=&bible=BSB,KJV&range=&parallel=KJV,WEB&offset=0&limit=50` | `{kind, q, offset, limit, items, total, more, facets}` (see Search). Bad query/range → 400, unknown kind → 404 |
@@ -205,6 +207,9 @@ Book numbers 1–66 (Protestant canon order). Versification: KJV-style; source-s
 | `POST /api/snapshots` | body layout shape; keeps newest 10 |
 | `GET /api/snapshots` | `[{id, created}]`; `GET /api/snapshots/{id}` returns layout shape |
 | `GET /api/settings` / `PUT /api/settings` | `{theme: "system"\|"light"\|"dark", railWide: bool, reducedMotion: "system"\|"on"\|"off", ...}` (free-form JSON object, merged on PUT) |
+| `GET /api/sync` | `{on, lastSync: ISO\|null, error: str\|null, running}` |
+| `POST /api/sync/enable` · `POST /api/sync/join` `{phrase}` | enable → `{phrase}` (new key in the keyring, service `telos-study`, user `sync-key`; first sync starts in the background); join → status + `changed` (400 bad phrase / nothing synced, 502 server unreachable). Phrases enter only here and are never logged |
+| `POST /api/sync/now` · `GET /api/sync/phrase` · `DELETE /api/sync` | sync now → status + `changed`; phrase → `{phrase}` (404 when off); delete forgets the key on this device (204) |
 
 `Ref = {book, chapter, verse?, endChapter?, endVerse?}` (book is 1–66).
 
@@ -225,6 +230,7 @@ No cross-key cache: the frontend asks per section, only when it is expanded.
 | passage | `parallels` | 10 sets | `{label, resource, passages: [{ref, display, inKey}]}` | `parallels` |
 | passage | `keywords` | 10 | `{strongs, lemma, translit, gloss, count, bibleCount}` — TAHOT/TAGNT lemmas in the passage, verbs/nouns/adjectives/adverbs only, lemmas occurring > 30× in the passage hidden; by count in passage, then first appearance | `tokens`, `lexicon` |
 | passage | `entities` | 10 | `{id, kind: person\|place\|event, name, slug, count, verseCount}` — by verses in the passage | `entities` |
+| passage | `topics` | 10 | `{key: topic:<slug>, name, count, verseCount}` — Nave's topics citing a reference overlapping the key, most citations first | `topics`, `topic_verses` |
 | passage | `notes` | 10 | user notes (see `/api/notes`) with an anchor overlapping the key, newest first | user.sqlite |
 | passage | `library` | 10 | `{book, title, page, count, excerpt}` — imported PDF pages citing the key, most citations of it first; excerpt around the first one | user.sqlite |
 | word | `definition` | 6 (first + 5) | lexicon rows for the key (a bare number returns all its disambiguations) + `excerpt` (plain text, 1000 chars) | `lexicon` |
@@ -260,13 +266,18 @@ plain name (`person:Paul` → the Paul with most verses). Responses always carry
 | `places` / `people` | person, event / place, event | biblical | entity cards (event locations/participants; birth/death places, people born/died there, via events) |
 | `mentions` | person, place, event | biblical | every linked verse, canonical (event: its passages) |
 | `bookpeople`, `bookplaces`, `bookevents` | book | biblical | cards + `count` of verses in the book |
+| `outline` | topic | biblical | subheadings in source order `{title, level, refs: [{ref, display}], see: [topic card]}` (a pure "See X" line has `title: ""`) |
+| `related` | topic | biblical | topic cards the subheadings point to |
 | `wordstudy` | lemma | biblical | `{guide: "word", key, section, title}` links into the Word Study |
 | `yournotes`, `yourcitations`, `yourmentions` | entities, book (+ lemma for mentions) | library | notes on the entity's verses; PDF pages citing them (`{book, title, page, count, excerpt}`); PDF pages containing the name (`{book, title, page, snippet, spans}`) |
 
 Entity card = `{key, kind, name, verseCount}`. Lens filtering (client rule, done server-side): a section shows in its
 lenses (`summary` in all); a lens survives with ≥ 2 non-empty sections; `lenses` lists survivors (one → hide the bar);
 an unavailable `lens` falls back to the first survivor. Empty sections are dropped. Paging: 5 first, More pages of 50.
-Topics (no open topic dataset yet) and passage reports are not implemented.
+Topics: `topic:<slug>` (`topic:faith`; a plain name also resolves), from Nave's Topical Bible (1896, public domain; CCEL ThML
+`https://www.ccel.org/ccel/nave/bible.xml`, the source of CrossWire's public-domain Nave module). Summary = `{headings,
+references, source}`; Library lens = `yourmentions`. Suggest lists up to 4 topics; exact names of any kind sort first.
+Passage reports are not implemented.
 
 ## Search (`telos/search.py`, Phase 3)
 

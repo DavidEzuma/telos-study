@@ -6,9 +6,9 @@ import { api } from '../api/client'
 import { closeGo, openGo, useReducedMotion, useStore } from '../store'
 import type { Suggestion } from '../types'
 import { ExpandingSearch, Handoff, SkeletonLines } from '../ui/effects'
-import { getDock, loadLayout, runCommand, runSuggestion } from '../workspace'
+import { getDock, GUIDE_COMMAND, loadLayout, runCommand, runSuggestion } from '../workspace'
 
-const EXAMPLES = ['John 3:16', 'Rom 8', 'open KJV Gen 1']
+const EXAMPLES = ['John 3:16', 'Rom 8', 'open KJV Gen 1', 'guide Ps 23', 'word G26']
 const GROUPS = { reference: 'Passages', bible: 'Bibles', layout: 'Layouts', command: 'Commands' }
 const ICONS = { reference: BookOpen, bible: Library, layout: LayoutGrid, command: Command }
 
@@ -70,6 +70,8 @@ export function GoBox() {
     input.current?.focus()
   }
   const submit = async () => {
+    // guide commands are ours, not the suggester's (it would read `word G26` as Genesis 26)
+    if (GUIDE_COMMAND.test(q.trim())) return done(await runCommand(q, panelId).catch(() => false))
     const s = !loading && items[index]
     if (s) return choose(s)
     done(await runCommand(q, panelId).catch(() => false))
@@ -92,7 +94,7 @@ export function GoBox() {
           autoFocus
           className="go-input"
           value={q}
-          placeholder={scope ? `Go to a passage in ${scope}` : 'Go to a passage, open a Bible, load a layout…'}
+          placeholder={scope ? `Go to a passage in ${scope}` : 'Go to a passage, open a Bible or guide, load a layout…'}
           aria-label="Go"
           role="combobox"
           aria-expanded={open}
@@ -139,7 +141,7 @@ export function GoBox() {
                     )
                   })}
                   {!items.length && !loading && (
-                    <p className="muted pad">{miss ? 'That is not a passage, Bible or layout Telos knows.' : 'No suggestions — press Enter to try it as typed.'}</p>
+                    <p className="muted pad">{miss ? 'That is not a passage, Bible, guide or layout Telos knows.' : 'No suggestions — press Enter to try it as typed.'}</p>
                   )}
                   {miss && items.length > 0 && <p className="muted pad">That could not be opened.</p>}
                 </div>

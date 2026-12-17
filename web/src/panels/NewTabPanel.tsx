@@ -9,7 +9,7 @@ export function NewTabPanel({ api }: IDockviewPanelProps<PanelParams>) {
   const bibles = useStore((s) => s.bibles)
   const layouts = useStore((s) => s.layouts)
   const books = useStore((s) => s.books)
-  useStore((s) => s.linkSets.A)
+  useStore((s) => s.settings.lastRef)
   const open = (fn: () => void) => { api.setActive(); fn() }
   return (
     <div className="panel">

@@ -255,6 +255,15 @@ Must have thorough pytest coverage.
 - **Bible panel**: header with bible picker + reference button + prev/next chapter; serif text, verse numbers as small superscripts in accent colour, current verse marked; original-language bibles render word tokens (Hebrew RTL) with hover tooltip of gloss/strongs/morph from tokens + `/api/lexicon`.
 - **Home**: placeholder page with greeting, "Continue reading" (last ref), quick buttons (magnetic), layouts list. Full dashboard cards come in Phase 4.
 
+### Phase 2 frontend notes (supersede the Phase 1 link-set bullet above)
+
+- **Link sets = pull model** (`web/src/linking.ts`, logos-architecture-notes §1). Every panel owns its location in params (`ref`, `word: {strongs, lemma?}`); there is no per-set ref. A panel calls `publish(id, 'nav' | 'select')` (select debounced 250 ms, nav immediate); each follower gets a request coalesced per (source, target) for 30 ms, then *pulls* the source's location. Guards: suppressed follower (100 ms, used so a guide that sends its Bible to a clicked reference keeps its own key), the re-entrancy rule (refuse while a request from another source is pending), kind compatibility (Bible ← Bible/Passage Guide; Passage Guide ← Bible; Word Study ← Bible/Passage Guide, word only). Applying a pulled location never re-publishes.
+- Modes: `A | B | C | 'follow' | null`. **Follow** = first panel in the MRU list (activation moves it to the front) that the follower can consume, recomputed on activation/open/close. Joining a set pulls from its most recently active member. Defaults: `bible`, `passageGuide`, `wordStudy` → `A`; layouts store `params.linkSet` only when it differs (Study layout: Word Study = `follow`). Layout `linkSets` is written empty and read only to upgrade Phase 1 layouts.
+- Bible panels publish their ref on navigation; clicking a word in an original-language Bible selects it (publishes `word`, debounced) and pins a card with **Word Study**. Right-click a verse → "Passage Guide for this verse".
+- **Guide panels** (`passageGuide`, `wordStudy`, `web/src/panels/GuidePanel.tsx` + `sections.tsx`): key field (passage: `/api/parse` + reference suggestions; word: Strong's, or a lemma/English gloss matched in the current chapter's original text, suggestions = the passage's key words), link badge, section cards. Key change remounts all sections and aborts requests; a section fetches on first expand; empty sections are hidden; "More" pages with `offset = items.length`. Per-guide arrangement in settings: `guides.{passage|word} = {order, removed, open}`.
+- Entry points: rail **Guides** flyout, `Ctrl+G` (Passage Guide for the active reference), Go box `guide|passage guide|study <ref>` and `word|wordstudy <G26|H2617|word>`. An existing guide of that kind is reused; given a location it leads its set.
+- Charts (`web/src/ui/charts.tsx`): hand-written SVG, one accent hue + neutrals, 4px rounded data ends, hover tooltip per mark; translation = ranked bars (top 11 + neutral "other"), books = 66-slot canon strip with a table toggle.
+
 ## Visual design
 
 Own identity. Warm neutrals + **muted gold** accent; one accent only.

@@ -1,22 +1,32 @@
 // Everything that drives the dockview workspace: panels, link sets, layouts, snapshots, commands.
 import type { AddPanelPositionOptions, DockviewApi, DockviewGroupPanel, IDockviewPanel, SerializedDockview } from 'dockview-react'
 import { api } from './api/client'
+import { byRecency, DEFAULT_LINK, join, publish, suppress, track, type Location } from './linking'
 import { get, isHebrew, set, setSettings } from './store'
-import type { Layout, LayoutMeta, LinkSet, LinkSets, PanelKind, PanelParams, Ref, Suggestion } from './types'
+import type { GuideKind, Layout, LayoutMeta, LinkMode, LinkSet, PanelKind, PanelParams, Ref, Suggestion, WordKey } from './types'
 
 let dock: DockviewApi
-export const setDock = (d: DockviewApi) => { dock = d }
+export const setDock = (d: DockviewApi) => { dock = d; track(d) }
 export const getDock = () => dock as DockviewApi | undefined
 
 const uid = () => Math.random().toString(36).slice(2, 10)
-const TITLES: Record<PanelKind, string> = { bible: 'Bible', home: 'Home', newtab: 'New tab' }
+const TITLES: Record<PanelKind, string> = { bible: 'Bible', home: 'Home', newtab: 'New tab', passageGuide: 'Passage Guide', wordStudy: 'Word Study' }
 const DEFAULT_REF: Ref = { book: 43, chapter: 1 }
 
 export const paramsOf = (p: IDockviewPanel) => (p.params ?? { linkSet: null }) as PanelParams
-export const effectiveRef = (p: PanelParams): Ref =>
-  (p.linkSet && get().linkSets[p.linkSet]) || p.ref || DEFAULT_REF
-export const currentRef = (): Ref => get().linkSets.A ?? get().settings.lastRef ?? DEFAULT_REF
-const setLinkRef = (ls: LinkSet, ref: Ref) => set((s) => ({ linkSets: { ...s.linkSets, [ls]: ref } }))
+export const effectiveRef = (p: PanelParams): Ref => p.ref ?? DEFAULT_REF
+/** The reference of the most recently active panel that has one. */
+export const currentRef = (): Ref =>
+  byRecency().map((p) => paramsOf(p).ref).find(Boolean) ?? get().settings.lastRef ?? DEFAULT_REF
+/** A set has no state of its own; its "location" is that of its most recently active member. */
+export const setRef = (ls: LinkSet): Ref | null =>
+  byRecency().filter((p) => paramsOf(p).linkSet === ls).map((p) => paramsOf(p).ref).find(Boolean) ?? null
+
+/** Move a panel and tell its followers (`select` = debounced selection change). */
+export function setLocation(panel: IDockviewPanel, loc: Location, reason: 'nav' | 'select' = 'nav') {
+  panel.api.updateParameters({ ...paramsOf(panel), ...loc })
+  publish(panel.id, reason)
+}
 
 function plainBible(i: number): string {
   const { bibles } = get()
@@ -28,21 +38,50 @@ export const originalFor = (book: number) =>
   get().bibles.find((b) => b.hasTokens && isHebrew(b) === book < 40)?.id
 
 function addPanel(kind: PanelKind, params: Partial<PanelParams> = {}, position?: AddPanelPositionOptions) {
-  return dock.addPanel({ id: uid(), component: kind, title: TITLES[kind], params: { linkSet: null, ...params }, position })
+  return dock.addPanel({ id: uid(), component: kind, title: TITLES[kind], params: { linkSet: DEFAULT_LINK[kind] ?? null, ...params }, position })
 }
 const besideActive = (): AddPanelPositionOptions | undefined =>
   dock.activePanel ? { referencePanel: dock.activePanel, direction: 'within' } : undefined
 
-/** New Bible panels join link set A (SPEC). A launcher tab that spawned it is replaced. */
+/**
+ * New Bible panels join link set A (SPEC). With a ref the new panel leads (set A follows it);
+ * without one it adopts the most recently active member's location. A launcher tab that spawned it is replaced.
+ */
 export function openBible(bible = defaultBible(), ref?: Ref | null, position?: AddPanelPositionOptions) {
   const active = dock.activePanel
-  const at = ref ?? currentRef()
-  if (ref || !get().linkSets.A) setLinkRef('A', at)
-  const p = addPanel('bible', { bible, linkSet: 'A', ref: at }, position ?? besideActive())
+  const p = addPanel('bible', { bible, ref: ref ?? currentRef() }, position ?? besideActive())
   if (!position && active?.api.component === 'newtab') active.api.close()
-  if (ref) setSettings({ lastRef: ref })
+  if (ref) { publish(p.id); setSettings({ lastRef: ref }) } else join(p.id)
   return p
 }
+
+const GUIDE_KIND: Record<GuideKind, PanelKind> = { passage: 'passageGuide', word: 'wordStudy' }
+
+/**
+ * Open (or retarget) a guide. An existing one of that kind is reused; with a location it leads its set
+ * (e.g. Go box `guide Rom 8` also moves the linked Bibles), without one it pulls from its set.
+ */
+export function openGuide(kind: GuideKind, loc?: Location) {
+  const comp = GUIDE_KIND[kind]
+  const existing = byRecency().find((p) => p.api.component === comp)
+  if (existing) {
+    if (loc) setLocation(existing, loc)
+    existing.api.setActive()
+    return existing
+  }
+  const active = dock.activePanel
+  const position: AddPanelPositionOptions | undefined = active?.api.component === 'newtab'
+    ? { referencePanel: active, direction: 'within' }
+    : active ? { referenceGroup: active.group, direction: 'right' } : undefined
+  const p = addPanel(comp, { ref: kind === 'passage' ? loc?.ref ?? currentRef() : undefined, word: loc?.word }, position)
+  if (active?.api.component === 'newtab') active.api.close()
+  if (loc) publish(p.id); else join(p.id)
+  return p
+}
+
+/** Ctrl+G: Passage Guide for the active panel's reference. */
+export const guideForActive = () =>
+  openGuide('passage', { ref: (dock.activePanel && paramsOf(dock.activePanel).ref) ?? currentRef() })
 
 export function openHome() {
   const existing = dock.panels.find((p) => p.api.component === 'home')
@@ -57,28 +96,60 @@ export function newTab(group?: DockviewGroupPanel) {
 export const closeActive = () => dock.activePanel?.api.close()
 
 /**
- * Go to a reference. Target = the given panel, else the active panel; a linked panel moves its
- * whole link set, an unlinked one moves alone. With no Bible panel in reach, set A (or a new panel) is used.
+ * Go to a reference. Target = the given panel, else the active panel (Bible or passage guide); its link set
+ * follows. With none in reach, the most recently active Bible in set A (or a new panel) is used.
  */
 export function navigate(ref: Ref, panelId?: string) {
-  const biblePanels = dock.panels.filter((p) => p.api.component === 'bible')
   let target = panelId ? dock.getPanel(panelId) : dock.activePanel
-  if (target?.api.component !== 'bible') {
-    target = biblePanels.find((p) => paramsOf(p).linkSet === 'A') ?? biblePanels[0]
+  if (!['bible', 'passageGuide'].includes(target?.api.component ?? '')) {
+    const bibles = byRecency().filter((p) => p.api.component === 'bible')
+    target = bibles.find((p) => paramsOf(p).linkSet === 'A') ?? bibles[0]
     target?.api.setActive() // asked from Home / a launcher: bring the Bible forward
   }
   if (!target) return void openBible(undefined, ref)
-  const p = paramsOf(target)
-  if (p.linkSet) setLinkRef(p.linkSet, ref)
-  else target.api.updateParameters({ ...p, ref })
+  setLocation(target, { ref, word: undefined })
   setSettings({ lastRef: ref })
 }
 
-export function setPanelLink(panel: IDockviewPanel, linkSet: LinkSet | null) {
-  const p = paramsOf(panel)
-  const ref = effectiveRef(p)
-  if (linkSet && !get().linkSets[linkSet]) setLinkRef(linkSet, ref)
-  panel.api.updateParameters({ ...p, linkSet, ref })
+/**
+ * A reference clicked inside a guide opens in the Bible linked to it (same set, or its Follow source),
+ * else the usual target. The guide itself is briefly suppressed so it keeps its key.
+ */
+export function navigateFrom(fromId: string, ref: Ref) {
+  const from = dock.getPanel(fromId)
+  const ls = from && paramsOf(from).linkSet
+  const bible = byRecency().find((p) => p.api.component === 'bible' && p.id !== fromId && ls && ls !== 'follow' && paramsOf(p).linkSet === ls)
+  suppress(fromId)
+  navigate(ref, bible?.id ?? byRecency().find((p) => p.api.component === 'bible')?.id)
+}
+
+export function setPanelLink(panel: IDockviewPanel, linkSet: LinkMode) {
+  panel.api.updateParameters({ ...paramsOf(panel), linkSet })
+  join(panel.id)
+}
+
+/**
+ * Word lookup for `word love` / the Word Study key field: a Strong's number is used as is; anything else is
+ * matched against the glosses and lemmas of the original-language text of the current chapter.
+ * ponytail: chapter-local only — a whole-lexicon English search needs a backend endpoint (Phase 3 search).
+ */
+export async function resolveWord(text: string, ref = currentRef()): Promise<WordKey | null> {
+  const q = text.trim()
+  const m = /^([GH])0*(\d{1,4})([A-Z]?)$/i.exec(q)
+  if (m) return { strongs: `${m[1].toUpperCase()}${m[2]}${m[3].toUpperCase()}` }
+  const bible = originalFor(ref.book)
+  if (!bible || !q) return null
+  const chapter = await api.chapter(bible, ref.book, ref.chapter).catch(() => null)
+  const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f\u0591-\u05C7]/g, '').toLowerCase()
+  const word = new RegExp(`\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i')
+  const hits = new Map<string, { n: number; key: WordKey }>()
+  for (const v of chapter?.verses ?? []) for (const t of v.tokens ?? []) {
+    if (!t.strongs || !(word.test(t.gloss) || plain(t.lemma) === plain(q))) continue
+    const h = hits.get(t.strongs) ?? { n: 0, key: { strongs: t.strongs, lemma: t.lemma } }
+    h.n++
+    hits.set(t.strongs, h)
+  }
+  return [...hits.values()].sort((a, b) => b.n - a.n)[0]?.key ?? null
 }
 
 // ---- layouts -------------------------------------------------------------
@@ -92,9 +163,9 @@ export function buildBuiltin(name: string) {
   const ref = currentRef()
   const original = originalFor(ref.book) ?? plainBible(1)
   dock.clear()
-  set({ linkSets: { A: ref, B: null, C: null }, layoutName: name })
+  set({ layoutName: name })
   const bible = (id: string, position?: AddPanelPositionOptions, focus?: boolean) =>
-    addPanel('bible', { bible: id, linkSet: 'A', ref, ...(focus ? { focus } : {}) }, position)
+    addPanel('bible', { bible: id, ref, ...(focus ? { focus } : {}) }, position)
   const first = bible(plainBible(0), undefined, n.includes('focus'))
   const right = (id: string, of: IDockviewPanel) => bible(id, { referencePanel: of, direction: 'right' })
   if (n.includes('two')) right(plainBible(1), first)
@@ -103,22 +174,40 @@ export function buildBuiltin(name: string) {
     const third = right(plainBible(2), right(plainBible(1), first))
     for (const p of [first, third]) p.api.setSize({ width: dock.width / 3 })
   } else if (n.includes('study')) {
-    // "guide area": original text now, the launcher tab below is where Phase 2 guides will open
-    const o = right(original, first)
-    addPanel('newtab', {}, { referencePanel: o, direction: 'below' })
-    first.api.setSize({ width: dock.width * 0.56 })
+    // Bible (A) | Passage Guide (A) over Word Study (Follow: the most recently active Bible's selected word)
+    const guide = addPanel('passageGuide', { ref }, { referencePanel: first, direction: 'right' })
+    addPanel('wordStudy', { linkSet: 'follow' }, { referencePanel: guide, direction: 'below' })
+    first.api.setSize({ width: dock.width * 0.5 })
+    guide.api.setSize({ height: dock.height * 0.56 })
   }
   first.api.setActive()
 }
 
-export const serialize = (name: string): Layout => ({ name, workspace: dock.toJSON(), linkSets: get().linkSets })
+type SavedPanels = Record<string, { contentComponent?: string; params?: Partial<PanelParams> }>
+
+/** Layouts keep linkSet only where it differs from the kind's default (Logos writes LinkSetIndex the same way). */
+export function serialize(name: string): Layout {
+  const workspace = dock.toJSON()
+  for (const p of Object.values(workspace.panels as SavedPanels)) {
+    if (p.params && p.params.linkSet === (DEFAULT_LINK[p.contentComponent ?? ''] ?? null)) delete p.params.linkSet
+  }
+  // per-set refs are no longer kept (each panel owns its location); empty keeps the stored shape
+  return { name, workspace, linkSets: { A: null, B: null, C: null } }
+}
 
 export function applyLayout(l: Layout | undefined, name: string | null) {
   try {
     if (!l?.workspace) throw new Error('no workspace')
-    const saved: Partial<LinkSets> = l.linkSets ?? {}
-    set({ linkSets: { A: saved.A ?? null, B: saved.B ?? null, C: saved.C ?? null }, layoutName: name })
-    dock.fromJSON(l.workspace as SerializedDockview)
+    const ws = structuredClone(l.workspace) as SerializedDockview
+    for (const p of Object.values(ws.panels as SavedPanels)) {
+      const params = (p.params ??= {})
+      if (!('linkSet' in params)) params.linkSet = DEFAULT_LINK[p.contentComponent ?? ''] ?? null
+      // Phase 1 layouts kept the location per set, not per panel
+      const old = params.linkSet && params.linkSet !== 'follow' ? l.linkSets?.[params.linkSet] : null
+      if (old && p.contentComponent === 'bible') params.ref = old
+    }
+    set({ layoutName: name })
+    dock.fromJSON(ws)
     if (!dock.totalPanels) throw new Error('empty')
   } catch {
     buildBuiltin(name ?? DEFAULT_LAYOUT)
@@ -194,11 +283,23 @@ export async function runCommand(text: string, panelId?: string): Promise<boolea
     openBible(bible.id, parsed?.ref)
     return true
   }
+  const guide = GUIDE_COMMAND.exec(q)
+  if (guide) {
+    if (/^(word|wordstudy|word\s+study)$/i.test(guide[1])) {
+      const word = await resolveWord(guide[2])
+      return !!word && (openGuide('word', { word }), true)
+    }
+    const p = await api.parse(guide[2])
+    return p.ok && (openGuide('passage', { ref: p.ref }), true)
+  }
   const parsed = await api.parse(q)
   if (!parsed.ok) return false
   navigate(parsed.ref, panelId)
   return true
 }
+
+/** `guide|passage guide|study <ref>` and `word|wordstudy|word study <G26|H2617|love>`. */
+export const GUIDE_COMMAND = /^(passage\s+guide|guide|study|word\s+study|wordstudy|word)\s+(.+)$/i
 
 /**
  * Run a /api/suggest item by its action type. Returns true when done, false when it failed,

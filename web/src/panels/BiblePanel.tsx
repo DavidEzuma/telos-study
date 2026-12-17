@@ -1,19 +1,18 @@
 import type { IDockviewPanelProps } from 'dockview-react'
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Compass, Languages } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { fmtRef, isHebrew, openGo, useReducedMotion, useStore } from '../store'
-import type { Chapter, Lexicon, PanelParams, Token } from '../types'
+import type { Chapter, Lexicon, PanelParams, Ref, Token } from '../types'
 import { Handoff, SkeletonLines } from '../ui/effects'
 import { Popover } from '../ui/Popover'
-import { defaultBible, effectiveRef, navigate, originalFor } from '../workspace'
+import { defaultBible, effectiveRef, getDock, navigate, openGuide, originalFor, setLocation } from '../workspace'
 import { usePanelParams } from './hooks'
 
 const SKELETON = [34, 96, 100, 92, 97, 78, 100, 94, 88, 99, 61]
 
 export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelParams>) {
   const p = usePanelParams(panel, params)
-  useStore((s) => (p.linkSet ? s.linkSets[p.linkSet] : null)) // re-render when the link set moves
   const ref = effectiveRef(p)
   const bibles = useStore((s) => s.bibles)
   const books = useStore((s) => s.books)
@@ -81,6 +80,21 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
   }, [hover, panel])
 
   const go = (r: { book: number; chapter: number; verse?: number }) => navigate(r, panel.id)
+  // Clicking a word selects it: the panel publishes its lemma too (debounced, as a selection change).
+  const [picked, setPicked] = useState<{ el: HTMLElement; tok: Token; at: string } | null>(null)
+  const pick = (el: HTMLElement, tok: Token, at: string) => {
+    leave()
+    setPicked({ el, tok, at })
+    const self = getDock()?.getPanel(panel.id)
+    if (self && tok.strongs) setLocation(self, { word: { strongs: tok.strongs, lemma: tok.lemma, surface: tok.surface } }, 'select')
+  }
+  useEffect(() => setPicked(null), [bibleId, ref.book, ref.chapter])
+  const [menu, setMenu] = useState<{ el: HTMLElement; ref: Ref } | null>(null)
+  const verseMenu = (e: React.MouseEvent<HTMLElement>, v: number) => {
+    if (!data || v < 1) return
+    e.preventDefault()
+    setMenu({ el: e.currentTarget, ref: { book: data.book, chapter: data.chapter, verse: v } })
+  }
   const setBible = (id: string) => { panel.updateParameters({ ...p, bible: id }); setPicker(false) }
   const current = data && data.book === ref.book && data.chapter === ref.chapter ? ref.verse : undefined
   // offered when this Bible lacks the passage: the matching original text, else the default translation
@@ -128,10 +142,12 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
                 {bible?.hasTokens ? (
                   <div className={hebrew ? 'tokens hebrew' : 'tokens'} dir={hebrew ? 'rtl' : 'ltr'} lang={hebrew ? 'he' : 'grc'}>
                     {data.verses.map((v) => (
-                      <p key={v.v} className="verse" data-v={v.v} data-current={v.v === current}>
+                      <p key={v.v} className="verse" data-v={v.v} data-current={v.v === current} onContextMenu={(e) => verseMenu(e, v.v)}>
                         {v.v > 0 && <sup className="vnum" onClick={() => go({ book: data.book, chapter: data.chapter, verse: v.v })}>{v.v}</sup>}
                         {v.tokens?.map((tok, i) => (
-                          <span key={i} className="tok" onPointerEnter={(e) => enter(e.currentTarget, tok)} onPointerLeave={leave}>{tok.surface}</span>
+                          <span key={i} className="tok" data-picked={picked?.at === `${v.v}:${i}`}
+                            onPointerEnter={(e) => !picked && enter(e.currentTarget, tok)} onPointerLeave={leave}
+                            onClick={(e) => pick(e.currentTarget, tok, `${v.v}:${i}`)}>{tok.surface}</span>
                         )) ?? v.text}
                       </p>
                     ))}
@@ -139,7 +155,7 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
                 ) : (
                   <p className="prose">
                     {data.verses.map((v) => (
-                      <span key={v.v} className="verse" data-v={v.v} data-current={v.v === current}
+                      <span key={v.v} className="verse" data-v={v.v} data-current={v.v === current} onContextMenu={(e) => verseMenu(e, v.v)}
                         onClick={() => !getSelection()?.toString() && go({ book: data.book, chapter: data.chapter, verse: v.v })}>
                         {/* verse 0 = a Psalm title */}
                         {v.v > 0 ? <sup className="vnum">{v.v}</sup> : null}{v.v > 0 ? v.text : <em className="psalm-title">{v.text}</em>}{' '}
@@ -152,14 +168,33 @@ export function BiblePanel({ api: panel, params }: IDockviewPanelProps<PanelPara
           </Handoff>
         </div>
       </div>
-      <Popover open={!!hover} anchor={hover?.el ?? null} side="top" align="center" hover>
+      <Popover open={!!hover && !picked} anchor={hover?.el ?? null} side="top" align="center" hover>
         {hover && <TokenCard tok={hover.tok} hebrew={hebrew} />}
+      </Popover>
+      <Popover open={!!picked} anchor={picked?.el ?? null} side="top" align="center" onClose={() => setPicked(null)}>
+        {picked && (
+          <TokenCard tok={picked.tok} hebrew={hebrew}>
+            <button className="btn primary small-btn" disabled={!picked.tok.strongs}
+              onClick={() => { openGuide('word', { word: { strongs: picked.tok.strongs, lemma: picked.tok.lemma, surface: picked.tok.surface } }); setPicked(null) }}>
+              <Languages size={14} strokeWidth={1.75} />Word Study
+            </button>
+          </TokenCard>
+        )}
+      </Popover>
+      <Popover open={!!menu} anchor={menu?.el ?? null} onClose={() => setMenu(null)}>
+        {menu && (
+          <div className="menu" role="menu">
+            <button role="menuitem" className="menu-item" onClick={() => { openGuide('passage', { ref: menu.ref }); setMenu(null) }}>
+              <Compass size={15} strokeWidth={1.75} /><span>Passage Guide for {fmtRef(menu.ref, books)}</span>
+            </button>
+          </div>
+        )}
       </Popover>
     </div>
   )
 }
 
-function TokenCard({ tok, hebrew }: { tok: Token; hebrew: boolean }) {
+function TokenCard({ tok, hebrew, children }: { tok: Token; hebrew: boolean; children?: React.ReactNode }) {
   const [lex, setLex] = useState<Lexicon | null>(null)
   useEffect(() => {
     let live = true
@@ -182,6 +217,7 @@ function TokenCard({ tok, hebrew }: { tok: Token; hebrew: boolean }) {
       </div>
       {/* STEPBible brief definitions carry light markup; show them as plain text */}
       {lex?.definition && <p className="token-def">{lex.definition.replace(/<[^>]+>|__/g, ' ')}</p>}
+      {children && <div className="token-actions">{children}</div>}
     </div>
   )
 }

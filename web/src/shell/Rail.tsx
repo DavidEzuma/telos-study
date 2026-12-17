@@ -1,23 +1,23 @@
 // Left rail (narrow / wide) and its origin-aware flyouts: Bibles, Layouts, Settings.
 import {
-  BookOpen, Compass, Home, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Trash2,
+  BookOpen, Compass, Home, Languages, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Trash2,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { usingMock } from '../api/client'
-import { openGo, setFlyout, setSettings, useStore, type Flyout } from '../store'
+import { fmtRef, openGo, setFlyout, setSettings, useStore, type Flyout } from '../store'
 import type { LayoutMeta } from '../types'
 import { HoldButton, ProgressButton, Segmented, Toggle } from '../ui/controls'
 import { LiquidHeart } from '../ui/effects'
 import { GlideIndicator } from '../ui/GlideIndicator'
 import { Popover } from '../ui/Popover'
-import { deleteLayout, loadLayout, openBible, openHome, renameLayout, restoreLast, saveLayout, togglePin } from '../workspace'
+import { currentRef, deleteLayout, loadLayout, openBible, openGuide, openHome, renameLayout, restoreLast, saveLayout, togglePin } from '../workspace'
 
 const ITEMS = [
   { id: 'home', icon: Home, label: 'Home' },
   { id: 'go', icon: Search, label: 'Go', hint: 'Ctrl+K' },
   { id: 'bibles', icon: BookOpen, label: 'Bibles' },
   { id: 'layouts', icon: LayoutGrid, label: 'Layouts' },
-  { id: 'guides', icon: Compass, label: 'Guides', disabled: 'Guides arrive in Phase 2' },
+  { id: 'guides', icon: Compass, label: 'Guides', hint: 'Ctrl+G' },
 ]
 
 export function Rail() {
@@ -26,26 +26,24 @@ export function Rail() {
   const goOpen = useStore((s) => s.go.open)
   const activeKind = useStore((s) => s.activeKind)
   const refs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const active = flyout ?? (goOpen ? 'go' : activeKind === 'home' ? 'home' : activeKind === 'bible' ? 'bibles' : null)
+  const active = flyout ?? (goOpen ? 'go' : activeKind === 'home' ? 'home' : activeKind === 'bible' ? 'bibles' : activeKind === 'passageGuide' || activeKind === 'wordStudy' ? 'guides' : null)
   const click = (id: string) => {
     if (id === 'home') { setFlyout(null); openHome() }
     else if (id === 'go') openGo()
     else setFlyout(flyout === id ? null : (id as Flyout))
   }
-  const item = (it: { id: string; icon: typeof Home; label: string; hint?: string; disabled?: string }) => (
+  const item = (it: { id: string; icon: typeof Home; label: string; hint?: string }) => (
     <button
       key={it.id}
       ref={(el) => { refs.current[it.id] = el }}
       className="rail-item"
       data-active={active === it.id}
-      aria-disabled={!!it.disabled}
       aria-label={it.label}
-      title={it.disabled ?? (it.hint ? `${it.label} (${it.hint})` : it.label)}
-      onClick={() => !it.disabled && click(it.id)}
+      title={it.hint ? `${it.label} (${it.hint})` : it.label}
+      onClick={() => click(it.id)}
     >
       <it.icon size={18} strokeWidth={1.75} />
       <span className="rail-label">{it.label}</span>
-      {it.disabled && <span className="rail-soon">Phase 2</span>}
     </button>
   )
   const close = () => setFlyout(null)
@@ -66,6 +64,7 @@ export function Rail() {
       </div>
       <Popover open={flyout === 'bibles'} anchor={refs.current.bibles ?? null} side="right" onClose={close}><BiblesFlyout /></Popover>
       <Popover open={flyout === 'layouts'} anchor={refs.current.layouts ?? null} side="right" onClose={close}><LayoutsFlyout /></Popover>
+      <Popover open={flyout === 'guides'} anchor={refs.current.guides ?? null} side="right" onClose={close}><GuidesFlyout /></Popover>
       <Popover open={flyout === 'settings'} anchor={refs.current.settings ?? null} side="right" align="end" onClose={close}><SettingsFlyout /></Popover>
     </nav>
   )
@@ -83,6 +82,26 @@ function BiblesFlyout() {
             <span className="stack"><span>{b.name}</span>{b.hasTokens && <span className="muted small">Original language · word data</span>}</span>
           </button>
         ))}
+      </div>
+    </div>
+  )
+}
+
+function GuidesFlyout() {
+  useStore((s) => s.settings.lastRef)
+  const open = (fn: () => void) => { fn(); setFlyout(null) }
+  return (
+    <div className="flyout">
+      <div className="flyout-title">Guides</div>
+      <div className="menu">
+        <button className="menu-item tall" onClick={() => open(() => openGuide('passage', { ref: currentRef() }))}>
+          <Compass size={16} strokeWidth={1.75} />
+          <span className="stack"><span>Passage Guide</span><span className="muted small">Commentaries, cross references, key words · {fmtRef(currentRef())}</span></span>
+        </button>
+        <button className="menu-item tall" onClick={() => open(() => openGuide('word'))}>
+          <Languages size={16} strokeWidth={1.75} />
+          <span className="stack"><span>Bible Word Study</span><span className="muted small">Definition, translations, usage of a Hebrew or Greek word</span></span>
+        </button>
       </div>
     </div>
   )
@@ -167,7 +186,7 @@ function SettingsFlyout() {
         <span>Reduce motion<small>{s.reducedMotion === 'on' ? 'Animations are off' : 'Follows your system setting'}</small></span>
         <Toggle label="Reduce motion" checked={s.reducedMotion === 'on'} onChange={(on) => setSettings({ reducedMotion: on ? 'on' : 'system' })} />
       </div>
-      <p className="muted small pad">Telos Study · Phase 1{usingMock ? ' · mock data' : ''}</p>
+      <p className="muted small pad">Telos Study · Phase 2{usingMock ? ' · mock data' : ''}</p>
     </div>
   )
 }

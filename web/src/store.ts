@@ -1,16 +1,15 @@
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { api } from './api/client'
-import type { Bible, Book, LayoutMeta, LinkSets, Ref, Settings } from './types'
+import type { Bible, Book, LayoutMeta, Ref, Settings } from './types'
 
-export type Flyout = 'bibles' | 'layouts' | 'settings' | null
+export type Flyout = 'bibles' | 'layouts' | 'guides' | 'settings' | null
 
 type State = {
   settings: Settings
   bibles: Bible[]
   books: Book[]
   layouts: LayoutMeta[]
-  linkSets: LinkSets
   layoutName: string | null
   flyout: Flyout
   go: { open: boolean; panelId?: string }
@@ -22,7 +21,6 @@ export const useStore = create<State>(() => ({
   bibles: [],
   books: [],
   layouts: [],
-  linkSets: { A: null, B: null, C: null },
   layoutName: null,
   flyout: null,
   go: { open: false },
@@ -48,11 +46,19 @@ export const openGo = (panelId?: string) => set({ go: { open: true, panelId }, f
 export const closeGo = () => set({ go: { open: false } })
 export const setFlyout = (flyout: Flyout) => set({ flyout })
 
-export function fmtRef(ref: Ref | null | undefined, books = get().books, verse = true): string {
+/** Display form (`John 3:16–18`, `Gen 1–3`); `dash: '-'` gives the form the backend parser reads. */
+export function fmtRef(ref: Ref | null | undefined, books = get().books, verse = true, dash = '–'): string {
   if (!ref) return ''
   const b = books[ref.book - 1]
-  return `${b?.name ?? '?'} ${ref.chapter}${verse && ref.verse ? ':' + ref.verse : ''}`
+  let s = `${b?.name ?? '?'} ${ref.chapter}`
+  if (!verse) return s
+  if (ref.verse) s += ':' + ref.verse
+  const ec = ref.endChapter && ref.endChapter !== ref.chapter ? ref.endChapter : 0
+  if (ec) s += dash + ec + (ref.endVerse ? ':' + ref.endVerse : '')
+  else if (ref.endVerse && ref.endVerse !== ref.verse) s += dash + ref.endVerse
+  return s
 }
+export const refKey = (ref: Ref) => fmtRef(ref, get().books, true, '-')
 
 export const isHebrew = (b?: Bible) => !!b && (/^h/i.test(b.language) || /HOT/i.test(b.id))
 

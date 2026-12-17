@@ -2,59 +2,33 @@
 import {
   DockviewReact, type DockviewApi, type DockviewTheme, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { BookOpen, Home, Maximize2, Minimize2, PanelTop, PictureInPicture2, Plus, Search, Unlink, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { BookOpen, Compass, Home, Languages, Maximize2, Minimize2, PanelTop, PictureInPicture2, Plus, Search, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { linkable } from '../linking'
 import { BiblePanel } from '../panels/BiblePanel'
+import { GuidePanel } from '../panels/GuidePanel'
 import { HomePanel } from '../panels/HomePanel'
 import { usePanelParams, usePanelTitle } from '../panels/hooks'
 import { NewTabPanel } from '../panels/NewTabPanel'
-import { fmtRef, openGo, useStore } from '../store'
-import type { LinkSet, PanelParams } from '../types'
+import { openGo } from '../store'
+import type { PanelParams } from '../types'
 import { GlideIndicator } from '../ui/GlideIndicator'
-import { Popover } from '../ui/Popover'
-import { getDock, newTab, openBible, setPanelLink } from '../workspace'
+import { LinkBadge } from '../ui/LinkBadge'
+import { newTab, openBible } from '../workspace'
 
 // All colours come from our tokens (styles/dock.css); nothing of dockview's stock themes is used.
 const theme: DockviewTheme = { name: 'telos', className: 'dockview-theme-telos', gap: 6, dndOverlayMounting: 'absolute', dndPanelOverlay: 'group' }
-const ICONS = { bible: BookOpen, home: Home, newtab: PanelTop } as Record<string, typeof Home>
-const SETS: (LinkSet | null)[] = ['A', 'B', 'C', null]
+const ICONS = { bible: BookOpen, home: Home, newtab: PanelTop, passageGuide: Compass, wordStudy: Languages } as Record<string, typeof Home>
 
 function PanelTab({ api, params }: IDockviewPanelHeaderProps<PanelParams>) {
   const p = usePanelParams(api, params)
   const title = usePanelTitle(api)
-  const linkSets = useStore((s) => s.linkSets)
-  const [menu, setMenu] = useState(false)
-  const badge = useRef<HTMLButtonElement>(null)
   const Icon = ICONS[api.component] ?? PanelTop
-  const link = (ls: LinkSet | null) => {
-    const panel = getDock()?.getPanel(api.id)
-    if (panel) setPanelLink(panel, ls)
-    setMenu(false)
-  }
   return (
     <div className="tab" onAuxClick={(e) => e.button === 1 && api.close()}>
       <Icon size={14} strokeWidth={1.75} />
       <span className="tab-title">{title}</span>
-      {api.component === 'bible' && (
-        <>
-          <button ref={badge} className="link-badge" data-set={p.linkSet ?? 'none'} aria-haspopup="menu"
-            title={p.linkSet ? `Link set ${p.linkSet}` : 'Not linked'} onClick={() => setMenu(!menu)}>
-            {p.linkSet ?? <Unlink size={10} strokeWidth={2} />}
-          </button>
-          <Popover open={menu} anchor={badge.current} onClose={() => setMenu(false)} align="center">
-            <div className="menu" role="menu">
-              <div className="menu-title">Link set</div>
-              {SETS.map((ls) => (
-                <button key={ls ?? 'none'} role="menuitemradio" aria-checked={p.linkSet === ls} className="menu-item" onClick={() => link(ls)}>
-                  <span className="link-badge" data-set={ls ?? 'none'}>{ls ?? <Unlink size={10} strokeWidth={2} />}</span>
-                  <span>{ls ? `Set ${ls}` : 'Not linked'}</span>
-                  <span className="muted push">{ls ? fmtRef(linkSets[ls]) || 'empty' : ''}</span>
-                </button>
-              ))}
-            </div>
-          </Popover>
-        </>
-      )}
+      {linkable(api.component) && <LinkBadge api={api} mode={p.linkSet} />}
       <button className="tab-close" aria-label={`Close ${title}`} onClick={() => api.close()}><X size={13} strokeWidth={1.75} /></button>
     </div>
   )
@@ -128,7 +102,7 @@ function Watermark() {
   )
 }
 
-const components = { bible: BiblePanel, home: HomePanel, newtab: NewTabPanel }
+const components = { bible: BiblePanel, home: HomePanel, newtab: NewTabPanel, passageGuide: GuidePanel, wordStudy: GuidePanel }
 
 export function Dock({ onReady }: { onReady: (api: DockviewApi) => void }) {
   return (

@@ -1,5 +1,5 @@
 import type {
-  Bible, Book, Chapter, Layout, LayoutMeta, Lexicon, ParseResult, Settings, SnapshotMeta, Suggestion,
+  Bible, Book, Chapter, GuideDesc, GuideKind, Layout, LayoutMeta, Lexicon, ParseResult, RefItem, SectionData, Settings, SnapshotMeta, Suggestion,
 } from '../types'
 
 // Token handoff (SPEC): launcher opens /?t=<token>; keep it in sessionStorage, strip it from the URL.
@@ -17,11 +17,12 @@ const token = () => sessionStorage.getItem(KEY) ?? (import.meta.env.DEV ? 'dev' 
 const mock = import.meta.env.MODE === 'mock' ? (await import('./mock')).handle : null
 export const usingMock = !!mock
 
-async function req<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
+async function req<T>(method: string, path: string, body?: unknown, keepalive = false, signal?: AbortSignal): Promise<T> {
   if (mock) return mock(method, path, body) as Promise<T>
   const r = await fetch('/api' + path, {
     method,
     keepalive,
+    signal,
     headers: { 'X-Telos-Token': token(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })
@@ -60,5 +61,12 @@ export const api = {
   snapshots: () => req<SnapshotMeta[]>('GET', '/snapshots'),
   getSnapshot: (id: number | string) => req<Layout>('GET', `/snapshots/${q(String(id))}`),
   settings: () => req<Partial<Settings>>('GET', '/settings'),
+  // guides: never cached (SPEC: no cross-key cache); callers pass an AbortSignal so a key change cancels them
+  guide: (kind: GuideKind, key: string, signal?: AbortSignal) =>
+    req<GuideDesc>('GET', `/guide/${kind}?key=${q(key)}`, undefined, false, signal),
+  section: (kind: GuideKind, id: string, key: string, offset = 0, signal?: AbortSignal) =>
+    req<SectionData>('GET', `/guide/${kind}/section/${q(id)}?key=${q(key)}&offset=${offset}`, undefined, false, signal),
+  xrefs: (ref: string, offset: number, limit = 5) =>
+    req<{ items: RefItem[]; total: number; more: boolean }>('GET', `/xrefs?ref=${q(ref)}&offset=${offset}&limit=${limit}`),
   putSettings: (patch: Partial<Settings>) => req<unknown>('PUT', '/settings', patch),
 }

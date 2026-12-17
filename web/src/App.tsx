@@ -6,7 +6,7 @@ import { Dock } from './shell/Dock'
 import { GoBox } from './shell/GoBox'
 import { Rail } from './shell/Rail'
 import { openGo, set, useMedia, useReducedMotion, useStore } from './store'
-import { buildBuiltin, closeActive, DEFAULT_LAYOUT, newTab, refreshLayouts, restoreLast, setDock, snapshot } from './workspace'
+import { buildBuiltin, closeActive, DEFAULT_LAYOUT, guideForActive, newTab, refreshLayouts, restoreLast, setDock, snapshot } from './workspace'
 
 const SNAPSHOT_EVERY = 5 * 60 * 1000
 
@@ -43,7 +43,7 @@ export function App() {
     const key = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       const hit = (e.ctrlKey || e.metaKey) && !e.altKey
-        ? k === 'k' ? openGo : k === 'w' ? closeActive : k === 't' ? newTab : null
+        ? k === 'k' ? openGo : k === 'w' ? closeActive : k === 't' ? newTab : k === 'g' ? guideForActive : null
         : e.altKey && k === 'd' ? openGo : null
       if (!hit) return
       e.preventDefault()

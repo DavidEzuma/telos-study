@@ -1,17 +1,16 @@
-import { BookOpen, CalendarDays, GripVertical, LayoutGrid, ListChecks, NotebookPen, RotateCcw, Search, Sparkles } from 'lucide-react'
+import { BookOpen, CalendarDays, Compass, GripVertical, LayoutGrid, ListChecks, NotebookPen, RotateCcw, Search } from 'lucide-react'
 import { Reorder, useMotionValue } from 'motion/react'
 import type { ReactNode } from 'react'
 import { fmtRef, openGo, setFlyout, setSettings, useStore } from '../store'
 import { MagneticButton } from '../ui/controls'
 import { useVelocityTilt } from '../ui/effects'
-import { currentRef, loadLayout, navigate, openBible, restoreLast } from '../workspace'
+import { currentRef, loadLayout, navigate, openBible, openGuide, restoreLast } from '../workspace'
 
 // Placeholders until the Phase 4 dashboard; order is draggable and remembered.
 const CARDS: Record<string, { icon: ReactNode; title: string; body: string; phase: string }> = {
   plan: { icon: <CalendarDays size={18} strokeWidth={1.75} />, title: 'Reading plan', body: 'Today’s reading and your progress will appear here.', phase: 'Phase 4' },
   notes: { icon: <NotebookPen size={18} strokeWidth={1.75} />, title: 'Recent notes', body: 'Notes and highlights anchored to the passages you study.', phase: 'Phase 3' },
   lists: { icon: <ListChecks size={18} strokeWidth={1.75} />, title: 'Passage lists', body: 'Collect verses from searches and selections.', phase: 'Phase 4' },
-  guide: { icon: <Sparkles size={18} strokeWidth={1.75} />, title: 'Passage guide', body: 'Commentaries, cross-references and word studies for a passage.', phase: 'Phase 2' },
 }
 
 function greeting() {
@@ -23,7 +22,7 @@ export function HomePanel() {
   const books = useStore((s) => s.books)
   const settings = useStore((s) => s.settings)
   const layouts = useStore((s) => s.layouts)
-  useStore((s) => s.linkSets.A)
+  useStore((s) => s.settings.lastRef) // re-render when the reading position moves
   const ref = currentRef()
   const order = [...new Set([...(settings.homeCards ?? []), ...Object.keys(CARDS)])].filter((id) => CARDS[id])
   const sorted = [...layouts].sort((a, b) => +b.pinned - +a.pinned)
@@ -43,6 +42,7 @@ export function HomePanel() {
 
           <div className="home-actions">
             <MagneticButton primary onClick={() => openBible()}><BookOpen size={16} strokeWidth={1.75} />Open Bible</MagneticButton>
+            <MagneticButton onClick={() => openGuide('passage', { ref })}><Compass size={16} strokeWidth={1.75} />Passage Guide</MagneticButton>
             <MagneticButton onClick={() => openGo()}><Search size={16} strokeWidth={1.75} />Go to…</MagneticButton>
             <MagneticButton onClick={() => setFlyout('layouts')}><LayoutGrid size={16} strokeWidth={1.75} />Layouts</MagneticButton>
           </div>

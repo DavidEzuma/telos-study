@@ -6,6 +6,7 @@ import 'dockview-react/dist/styles/dockview.css'
 import './styles/tokens.css'
 import './styles/app.css'
 import './styles/dock.css'
+import './styles/guide.css'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 

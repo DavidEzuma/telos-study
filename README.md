@@ -51,7 +51,7 @@ snapshots and the library stay on each device.
 - On each other device choose **Join with a phrase** and enter it.
 
 The phrase is a random 128-bit key, kept in the OS keyring. Everything is encrypted on your device (AES-256-GCM) before
-it leaves, so the relay at `sync.ezuma.dev` (a Cloudflare Worker, `sync-worker/`) only stores ciphertext. There are no
+it leaves, so the relay at `telos-sync.ezuma.dev` (a Cloudflare Worker, `sync-worker/`) only stores ciphertext. There are no
 accounts: if you lose the phrase, nobody can recover the synced copy, but the data on your devices is unaffected.
 Sync runs at launch, every 5 minutes, on close and with **Sync now**. When two devices change the same item, the later
 change wins. Before applying changes from another device, Telos copies `user.sqlite` to `user.sqlite.pre-sync-<n>`

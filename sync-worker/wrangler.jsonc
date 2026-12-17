@@ -5,6 +5,6 @@
   "main": "src/index.js",
   "compatibility_date": "2025-06-01",
   "workers_dev": false,
-  "routes": [{ "pattern": "sync.ezuma.dev", "custom_domain": true }],
-  "kv_namespaces": [{ "binding": "SPACES" }]
+  "routes": [{ "pattern": "telos-sync.ezuma.dev", "custom_domain": true }],
+  "kv_namespaces": [{ "binding": "SPACES", "id": "17624ac24d0f40608c919bf4bb532d56" }]
 }

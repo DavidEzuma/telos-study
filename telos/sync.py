@@ -1,4 +1,4 @@
-"""End-to-end-encrypted device sync of user state through a Cloudflare Worker (sync-worker/, https://sync.ezuma.dev).
+"""End-to-end-encrypted device sync of user state through a Cloudflare Worker (sync-worker/, https://telos-sync.ezuma.dev).
 
 A random 128-bit key, shown to the user as a phrase, lives in the OS keyring. HKDF derives from it the space id (the
 server's storage key), an auth token (the server keeps only its SHA-256) and an AES-256-GCM key: the server only ever
@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from telos import userdata
 
 SERVICE, KEY_NAME = "telos-study", "sync-key"
-URL = "https://sync.ezuma.dev"
+URL = "https://telos-sync.ezuma.dev"
 INTERVAL, TIMEOUT, RETRIES, KEEP_BACKUPS = 300, 20, 5, 3
 # Synced tables, parents first: {column: referenced table}. Rows travel without their local integer ids.
 TABLES = {"highlight_styles": {}, "notebooks": {}, "highlights": {"style": "highlight_styles", "notebook": "notebooks"},

@@ -40,7 +40,7 @@ Tests: `uv run pytest` (backend; tests/ builds tiny fixture DBs, no network, Ant
 ## Sync
 
 E2E-encrypted device sync: `telos/sync.py` (key in keyring `telos-study`/`sync-key`, HKDF -> space id / auth token /
-AES-GCM key) through the Worker in `sync-worker/` (`https://sync.ezuma.dev`, KV binding `SPACES`; redeploy:
+AES-GCM key) through the Worker in `sync-worker/` (`https://telos-sync.ezuma.dev`, KV binding `SPACES`; redeploy:
 `cd sync-worker && npx wrangler deploy`). Synced: notes, highlights, styles, notebooks, passage lists, plans,
 non-built-in layouts, settings (per key, minus `recentStyles`). Rows match by `uid` (layouts by name); triggers from
 `userdata.migrate()` (run by `init()`) fill uids and write `tombstones` on delete, so new write paths only need to keep
